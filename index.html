@@ -194,6 +194,13 @@
   .ana-desc{ font-size:11px; color:var(--text-dim); }
   .ana-row.playhead{ background:rgba(61,139,253,.10); }
   .ana-row.suspect .map-note, .ana-row.suspect .map-time{ color:var(--text-dim); }
+  .ana-vtype{ display:flex; align-items:baseline; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+  .ana-vtype .big{ font-family:var(--display); font-weight:600; font-size:24px; color:var(--blue); }
+  .ana-vtype .big small{ font-family:var(--sans); font-size:13px; font-weight:500; color:var(--text-dim); margin-left:8px; }
+  .vrow.tess .vbar{ background:rgba(63,212,138,.45); }
+  .vrow.tess .vname{ color:var(--green); }
+  .fit-box{ background:var(--panel-2); border-radius:10px; padding:10px 12px; font-size:13px; line-height:1.5; margin:10px 0; }
+  .fit-box strong{ color:var(--text); }
   .ana-row.suspect .ana-off{ opacity:.5; }
   .seg.small{ display:inline-flex; margin-bottom:8px; }
   .seg.small button{ padding:6px 11px; font-size:12px; }
@@ -507,6 +514,10 @@
     </div>
     <div class="hint" style="text-align:center;margin:8px 0 0;">Tap the graph to jump to that moment.</div>
     <div class="match-section"><div class="match-title">What stands out</div><div id="anaInsights"></div></div>
+    <div class="match-section" id="anaVoice">
+      <div class="match-title">Voice type in this recording</div>
+      <div id="anaVoiceBody"></div>
+    </div>
     <div class="match-section">
       <div class="match-title">Notes you held · ¢ = cents off the true note (100¢ = one semitone)</div>
       <div class="seg small sort-row" id="anaSort">
@@ -976,6 +987,12 @@ function analyzeSinging(rawIn, hop, opts){
     vibratoRate: (() => { const v = used.filter(h => h.vibrato); return v.length ? v.reduce((a, h) => a + h.vibrato.rate, 0) / v.length : null; })(),
     lo, hi,
     longest: used.reduce((a, h) => h.dur > a.dur ? h : a, used[0]),
+    ...(() => {          // tessitura: the middle 80% of the time you spent on held notes
+      const wt = used.map(h => ({ note: h.note, dur: h.dur })).sort((a, b) => a.note - b.note);
+      const tot = wt.reduce((a, h) => a + h.dur, 0);
+      const q = f => { let acc = 0; for(const h of wt){ acc += h.dur; if(acc >= f * tot - 1e-9) return h.note; } return wt[wt.length - 1].note; };
+      return { tessLo: q(0.1), tessMid: q(0.5), tessHi: q(0.9), heldTime: tot };
+    })(),
     highOffset: hi - lo >= 4 ? band(hi - third, hi) : null,
     lowOffset: hi - lo >= 4 ? band(lo, lo + third) : null
   });
@@ -2086,8 +2103,9 @@ const ARTIST_DATA = [
 // Typical classical voice-type ranges (MIDI). A comfortable range test usually
 // comes out narrower than these, so the low note carries most of the weight.
 const VOICE_TYPES = {
-  male:   [ { type:'Bass', low:40, high:64 }, { type:'Baritone', low:45, high:69 }, { type:'Tenor', low:48, high:72 } ],
-  female: [ { type:'Contralto', low:53, high:77 }, { type:'Mezzo-soprano', low:57, high:81 }, { type:'Soprano', low:60, high:84 } ]
+  // home: where that voice usually spends most of its time in pop and rock singing
+  male:   [ { type:'Bass', low:40, high:64, home:47.5 }, { type:'Baritone', low:45, high:69, home:52.5 }, { type:'Tenor', low:48, high:72, home:57.5 } ],
+  female: [ { type:'Contralto', low:53, high:77, home:62.5 }, { type:'Mezzo-soprano', low:57, high:81, home:66.5 }, { type:'Soprano', low:60, high:84, home:70.5 } ]
 };
 const VOICE_NOTES = {
   'Bass': 'The lowest male voice. Most rock leads sit above your sweet spot, so bringing the key down usually works better than reaching up.',
@@ -2105,20 +2123,33 @@ function classifyVoice(low, high, sex){
   return { type: best.type, close: (second.score - best.score) < 1.2 ? second.type : null, list, note: VOICE_NOTES[best.type] };
 }
 
+// From a recording: compare where most of the singing sat with where each voice
+// type is most at home.
+function classifyRecording(S, sex){
+  const list = VOICE_TYPES[sex] || VOICE_TYPES.male;
+  const centre = (S.tessLo + S.tessHi) / 2;
+  const scored = list.map(v => ({ ...v, score: 0.75 * Math.abs(S.tessMid - v.home) + 0.25 * Math.abs(centre - v.home) }))
+                     .sort((a, b) => a.score - b.score);
+  const best = scored[0], second = scored[1];
+  return { type: best.type, close: (second.score - best.score) < 1.5 ? second.type : null, list, note: VOICE_NOTES[best.type] };
+}
+
 let voiceSex = (LS.get(RANGE_KEY, null) || {}).sex || null;
 function updateSexUI(){
-  document.querySelectorAll('#sexSeg button').forEach(b => b.classList.toggle('active', b.dataset.sex === voiceSex));
+  document.querySelectorAll('button[data-sex]').forEach(b => b.classList.toggle('active', b.dataset.sex === voiceSex));
 }
-document.querySelectorAll('#sexSeg button').forEach(b => b.addEventListener('click', () => {
-  voiceSex = b.dataset.sex;
+function setVoiceSex(sx){
+  voiceSex = sx;
   updateSexUI();
   const r = LS.get(RANGE_KEY, null);
   if(r && rangeStage !== 1 && rangeStage !== 2){        // reclassify a saved range straight away
     r.sex = voiceSex; LS.set(RANGE_KEY, r);
     renderRangeResults(r.low, r.high, voiceSex, r.ts);
   }
+  if(ana) renderAnaVoice();
   if(currentMode === 'range' && !listening) statusEl.textContent = 'Press Start listening, then Start range test';
-}));
+}
+document.querySelectorAll('#sexSeg button').forEach(b => b.addEventListener('click', () => setVoiceSex(b.dataset.sex)));
 
 let rangeStage = 0, capLow = null, capHigh = null, holdFrames = 0, holdCandidate = null;
 const HOLD_REQUIRED = 30;   // ~0.75 s at the 40 Hz detection rate
@@ -2201,8 +2232,8 @@ function renderRangeResults(low, high, sex, ts){
   $('resultPanel').style.display = 'block';
 }
 
-function renderVoiceChart(low, high, cls){
-  const el = $('voiceChart'); el.textContent = '';
+function renderVoiceChart(low, high, cls, el, tess){
+  el = el || $('voiceChart'); el.textContent = '';
   const lo = Math.min(low, ...cls.list.map(v => v.low)) - 2;
   const hi = Math.max(high, ...cls.list.map(v => v.high)) + 2;
   const pct = m => (m - lo) / (hi - lo) * 100;
@@ -2215,7 +2246,8 @@ function renderVoiceChart(low, high, cls){
     bar.style.left = pct(a) + '%'; bar.style.width = (pct(b) - pct(a)) + '%';
     t.appendChild(bar); r.append(n, t); el.appendChild(r);
   };
-  row('You', midiLabel(low) + '–' + midiLabel(high), low, high, 'you');
+  row(tess ? 'Notes used' : 'You', midiLabel(low) + '–' + midiLabel(high), low, high, 'you');
+  if(tess) row('Most of it', midiLabel(tess[0]) + '–' + midiLabel(tess[1]), tess[0], Math.max(tess[1], tess[0] + 0.6), 'tess');
   cls.list.slice().reverse().forEach(v => row(v.type, midiLabel(v.low) + '–' + midiLabel(v.high), v.low, v.high, v.type === cls.type ? 'match' : ''));
   const axisRow = document.createElement('div'); axisRow.className = 'vrow';
   axisRow.appendChild(document.createElement('div'));
@@ -2444,6 +2476,7 @@ function renderAnalysis(){
     $('anaGrade').textContent = 'No held notes found';
     say('Nothing was held long enough to measure. Sing a little louder or closer to the mic, and hold notes for at least a quarter of a second.', 'warn');
     sayMarked();
+    renderAnaVoice();
     renderAnaNotes();
     drawAnaGraph();
     return;
@@ -2481,8 +2514,74 @@ function renderAnalysis(){
   }
 
   sayMarked();
+  renderAnaVoice();
   renderAnaNotes();
   drawAnaGraph();
+}
+
+function renderAnaVoice(){
+  const body = $('anaVoiceBody'); body.textContent = '';
+  const S = ana.result.stats;
+  const p = (txt, cls) => { const d = document.createElement('div'); d.className = cls || 'result-note'; d.textContent = txt; body.appendChild(d); return d; };
+  if(!S.heldTime){ p('Not enough held notes to judge a voice type.'); return; }
+
+  const head = document.createElement('div'); head.className = 'ana-vtype';
+  const big = document.createElement('div'); big.className = 'big';
+  const seg = document.createElement('div'); seg.className = 'seg small';
+  ['male', 'female'].forEach(sx => {
+    const b = document.createElement('button'); b.dataset.sex = sx; b.textContent = sx === 'male' ? 'Male' : 'Female';
+    b.addEventListener('click', () => setVoiceSex(sx));
+    seg.appendChild(b);
+  });
+  head.append(big, seg); body.appendChild(head);
+  updateSexUI();
+  if(!voiceSex){
+    big.textContent = 'Choose male or female';
+    p('Voice types differ for male and female voices, so pick one to see where this recording sits.');
+    return;
+  }
+
+  const cls = classifyRecording(S, voiceSex);
+  big.textContent = cls.type + ' territory';
+  if(cls.close){ const sm = document.createElement('small'); sm.textContent = 'close to ' + cls.close; big.appendChild(sm); }
+  const chart = document.createElement('div'); chart.className = 'vchart'; body.appendChild(chart);
+  renderVoiceChart(S.lo, S.hi, cls, chart, [S.tessLo, S.tessHi]);
+
+  p('Most of your singing here sat between ' + midiLabel(S.tessLo) + ' and ' + midiLabel(S.tessHi) + ', centred on ' + midiLabel(S.tessMid) +
+    ', with notes from ' + midiLabel(S.lo) + ' up to ' + midiLabel(S.hi) + '. That is where a ' + cls.type.toLowerCase() + ' voice is most at home' +
+    (cls.close ? ', though it is close to ' + cls.close.toLowerCase() + ' too.' : '.'));
+
+  const r = LS.get(RANGE_KEY, null);
+  if(r){
+    const box = document.createElement('div'); box.className = 'fit-box';
+    const mine = r.sex ? classifyVoice(r.low, r.high, r.sex).type : null;
+    const strong = document.createElement('strong');
+    strong.textContent = 'Your range test: ' + (mine ? mine + ', ' : '') + midiLabel(r.low) + '–' + midiLabel(r.high) + '. ';
+    box.appendChild(strong);
+    const span = Math.max(1, r.high - r.low);
+    const pos = ((S.tessLo + S.tessHi) / 2 - r.low) / span;     // 0 = bottom of your range, 1 = top
+    let fit;
+    if(S.tessHi > r.high) fit = 'This song spends a lot of time above your comfortable top, so it will tire your voice. Try it a few semitones lower in the With song tab.';
+    else if(S.tessLo < r.low) fit = 'Much of this song sits below your comfortable bottom, where it can get quiet and breathy. A slightly higher key may suit you.';
+    else if(pos > 0.7) fit = 'This song sits in the upper part of your range: doable, but demanding over a whole set.';
+    else if(pos < 0.3) fit = 'This song sits in the lower part of your range. Comfortable, but make sure it still carries.';
+    else fit = 'This song sits right in the middle of your range, which is the comfortable zone.';
+    box.append(fit);
+    if(mine && mine !== cls.type) box.append(' It sits in ' + cls.type.toLowerCase() + ' territory while your range test says ' + mine.toLowerCase() + ', which is normal: one song only shows part of a voice.');
+    body.appendChild(box);
+  } else {
+    p('Based on this recording only. Songs use just part of a voice, so do the My range test for a proper answer and to see how this song fits you.');
+  }
+  if(S.heldTime < 15) p('Short recording (' + Math.round(S.heldTime) + 's of held notes), so treat this as a rough estimate.');
+
+  if(voiceSex === 'male'){
+    const title = document.createElement('div'); title.className = 'match-title'; title.style.marginTop = '12px';
+    title.textContent = 'Singers whose range is closest to what you used here';
+    body.appendChild(title);
+    ARTIST_DATA.map(a => ({ ...a, dist: Math.abs((a.low + a.high) / 2 - (S.tessLo + S.tessHi) / 2) + Math.abs(a.low - S.lo) * 0.5 }))
+      .sort((x, y) => x.dist - y.dist).slice(0, 3)
+      .forEach(a => body.appendChild(matchRow(a.name, a.band + ' · ' + midiLabel(a.low) + '–' + midiLabel(a.high), 'fit-stretch', 'similar')));
+  }
 }
 
 function sayMarked(){
