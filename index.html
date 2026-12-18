@@ -906,6 +906,7 @@ const RANGE_MIN_SECONDS = 1.5;
 // vibrato (a 4-8 Hz wobble, which is a technique, so it is not counted as drift).
 function analyzeSinging(rawIn, hop, opts){
   const includeSuspect = !!(opts && opts.includeSuspect);
+  const userRange = opts && opts.userRange;            // { low, high } from the range test, if any
   // 1. Loudness gate: frames far quieter than your own singing (background audio,
   //    room noise, a TV next door) are not you, so they are dropped.
   const loud = rawIn.filter(f => f.midi !== null && f.rms).map(f => f.rms).sort((a, b) => a - b);
@@ -961,12 +962,20 @@ function analyzeSinging(rawIn, hop, opts){
   // 2. Mark notes that are probably not you. They stay in the list (marked "?")
   //    but are left out of the numbers unless the singer chooses to count them.
   if(held.length){
+    const totalOf = {};
+    held.forEach(h => { totalOf[h.note] = (totalOf[h.note] || 0) + h.dur; });
     const byDur = held.slice().sort((a, b) => a.note - b.note);
     const total = byDur.reduce((a, h) => a + h.dur, 0);
     let acc = 0, med = byDur[0].note;
     for(const h of byDur){ acc += h.dur; if(acc >= total / 2){ med = h.note; break; } }
     held.forEach((h, i) => {
       if(h.shakyShare > 0.4){ h.suspect = 'sounds like more than one voice or background noise'; return; }
+      // Well beyond what you can comfortably sing (4+ semitones past your tested
+      // range) and only brief in total: almost certainly not you.
+      if(userRange && totalOf[h.note] <= RANGE_MIN_SECONDS && (h.note > userRange.high + 3 || h.note < userRange.low - 3)){
+        h.suspect = 'well ' + (h.note > userRange.high ? 'above' : 'below') + ' your tested range (' + midiLabel(userRange.low) + '–' + midiLabel(userRange.high) + ') and only brief';
+        return;
+      }
       // Far from your usual pitch AND alone up there: a real high section has other
       // notes near it, a stray sound does not.
       // Fragments of the same note at the same moment (one sound split in two) do
@@ -1000,7 +1009,10 @@ function analyzeSinging(rawIn, hop, opts){
   // tenth of the singing time; from about 15 s of singing up it is the full 1.5 s.
   const heldTotal = used.reduce((a, h) => a + h.dur, 0);
   const rangeMin = Math.min(RANGE_MIN_SECONDS, 0.1 * heldTotal);
-  const solid = used.filter(h => noteTime[h.note] > rangeMin);
+  // Notes within 2 semitones of your tested range always count; anything further
+  // out has to earn it with time.
+  const nearTested = n => userRange && n >= userRange.low - 2 && n <= userRange.high + 2;
+  const solid = used.filter(h => noteTime[h.note] > rangeMin || nearTested(h.note));
   const notes = (solid.length ? solid : used).map(h => h.note);
   const lo = Math.min(...notes), hi = Math.max(...notes);
   const brief = [...new Set(used.map(h => h.note))].filter(n => n < lo || n > hi).sort((a, b) => a - b)
@@ -2301,14 +2313,52 @@ function matchSingers(low, high, n){
     if(a.over === 0 && a.under <= 2){ cls = 'fit-good'; txt = 'within your range'; }
     else if(a.over <= 2){ cls = 'fit-stretch'; txt = a.over ? 'goes ' + a.over + ' st above you' : 'goes lower than you'; }
     else { cls = 'fit-hard'; txt = 'goes ' + a.over + ' st above you'; }
-    return matchRow(a.name, a.band + ' · ' + midiLabel(a.low) + '–' + midiLabel(a.high), cls, txt);
+    return matchRow(a.name, a.band + ' · ' + midiLabel(a.low) + '–' + midiLabel(a.high), cls, txt, songsForYou(a, low, high));
   });
 }
+// Singers who go higher than you overall, but with songs you can still sing (as
+// recorded or with a key change that keeps them inside your range).
+function higherSingers(low, high, n){
+  return ARTIST_DATA.filter(a => a.high - high > 2).map(a => {
+    const bands = a.band.split(' / ');
+    const doable = SONG_DATA.filter(sg => bands.includes(sg.artist)).filter(sg => suggestShift(low, high, sg.low, sg.high).penalty === 0);
+    return { a, doable };
+  }).filter(x => x.doable.length).sort((x, y) => y.doable.length - x.doable.length || x.a.high - y.a.high).slice(0, n)
+    .map(({ a, doable }) => matchRow(a.name, a.band + ' · ' + midiLabel(a.low) + '–' + midiLabel(a.high), 'fit-stretch',
+      'goes ' + (a.high - high) + ' st above you',
+      'Songs you can do: ' + doable.map(sg => {
+        if(sg.high <= high && sg.low >= low) return sg.title + ' (as recorded)';
+        return sg.title + ' (' + changeLabel(suggestShift(low, high, sg.low, sg.high)) + ')';
+      }).join(', ')));
+}
+function appendSingerLists(container, low, high, n){
+  matchSingers(low, high, n).forEach(row => container.appendChild(row));
+  const hs = higherSingers(low, high, 3);
+  if(hs.length){
+    const t = document.createElement('div'); t.className = 'match-title'; t.style.marginTop = '12px';
+    t.textContent = 'Higher singers whose songs you can still do';
+    container.appendChild(t);
+    hs.forEach(row => container.appendChild(row));
+  }
+}
 
-function matchRow(title, sub, fitCls, fitText){
+// Even a singer who goes higher than you has songs you can do, as recorded or in another key.
+function songsForYou(a, low, high){
+  const bands = a.band.split(' / ');
+  const songs = SONG_DATA.filter(sg => bands.includes(sg.artist));
+  if(!songs.length) return '';
+  return 'Their songs for you: ' + songs.map(sg => {
+    if(sg.high <= high && sg.low >= low) return sg.title + ' (as recorded)';
+    const b = suggestShift(low, high, sg.low, sg.high);
+    return sg.title + ' (' + changeLabel(b) + (b.penalty ? ', still a stretch' : '') + ')';
+  }).join(', ');
+}
+
+function matchRow(title, sub, fitCls, fitText, extra){
   const row = document.createElement('div'); row.className = 'match-row';
   const n = document.createElement('span'); n.className = 'match-name'; n.textContent = title;
   const s = document.createElement('span'); s.className = 'sub'; s.textContent = sub; n.appendChild(s);
+  if(extra){ const e = document.createElement('span'); e.className = 'sub'; e.style.color = 'var(--cyan)'; e.textContent = extra; n.appendChild(e); }
   const f = document.createElement('span'); f.className = 'fit ' + fitCls; f.textContent = fitText;
   row.append(n, f); return row;
 }
@@ -2338,7 +2388,7 @@ function renderMatches(low, high, sex){
     return;
   }
   artistSection.querySelector('.match-title').textContent = 'Singers you can follow (their range fits inside yours)';
-  matchSingers(low, high, 6).forEach(row => ae.appendChild(row));
+  appendSingerLists(ae, low, high, 5);
 }
 
 // =====================================================================
@@ -2480,7 +2530,7 @@ async function analyzeBuffer(buffer, name, blob, mime, fileBase){
   const raw = await analyzeFrames(mono.getChannelData(0), MONO_SR, p => {
     $('anaGrade').textContent = 'Analyzing… ' + Math.round(p * 100) + '%';
   }, ANA_HOP);
-  const result = analyzeSinging(raw, ANA_HOP);
+  const result = analyzeSinging(raw, ANA_HOP, { userRange: LS.get(RANGE_KEY, null) });
   if(ana && ana.url) URL.revokeObjectURL(ana.url);
   ana = { buffer, raw, result, includeSuspect: false, name, fileBase: fileBase || name, blob, mime: mime || 'audio/webm', url: blob ? URL.createObjectURL(blob) : null };
   anaOffset = 0;
@@ -2547,7 +2597,7 @@ function renderAnalysis(){
   if(S.vibratoCount) say('Vibrato on ' + S.vibratoCount + ' of ' + usedHeld.length + ' held notes, around ' + S.vibratoRate.toFixed(1) + ' Hz' + (S.vibratoRate < 4.5 ? ' (slow, can sound wobbly)' : S.vibratoRate > 7 ? ' (fast, can sound nervous)' : ', a natural rate') + '. Vibrato is not counted against you.', 'good');
   const r = LS.get(RANGE_KEY, null);
   if(r){
-    const counts = h => S.noteTime[h.note] > S.rangeMin || !S.brief.length && h.note >= S.lo && h.note <= S.hi;
+    const counts = h => !S.brief.some(b => b.note === h.note) && h.note >= S.lo && h.note <= S.hi;
     const above = [...new Set(usedHeld.filter(h => h.note > r.high && counts(h)).map(h => h.note))].sort((a, b) => a - b);
     const below = [...new Set(usedHeld.filter(h => h.note < r.low && counts(h)).map(h => h.note))].sort((a, b) => a - b);
     if(above.length) say(above.length + ' note' + (above.length > 1 ? 's' : '') + ' went above your comfortable top (' + midiLabel(r.high) + '): ' + above.map(midiLabel).join(', ') + '. Check how those sound in the playback.', 'warn');
@@ -2624,7 +2674,7 @@ function renderAnaVoice(){
     title.textContent = useTest ? 'Singers you can follow (based on your range test, ' + midiLabel(r.low) + '–' + midiLabel(r.high) + ')'
                                 : 'Singers whose range fits what you used here';
     body.appendChild(title);
-    matchSingers(useTest ? r.low : S.lo, useTest ? r.high : S.hi, 3).forEach(row => body.appendChild(row));
+    appendSingerLists(body, useTest ? r.low : S.lo, useTest ? r.high : S.hi, 3);
   }
 }
 
@@ -2633,7 +2683,8 @@ function sayMarked(){
   if(S.brief && S.brief.length){
     const d = document.createElement('div'); d.className = 'insight';
     d.textContent = S.brief.map(b => midiLabel(b.note) + ' (' + b.seconds.toFixed(1) + 's)').join(', ') +
-      (S.brief.length > 1 ? ' are' : ' is') + ' left out of your range: a note needs more than ' + S.rangeMin.toFixed(1) + 's in total to count. ' +
+      (S.brief.length > 1 ? ' are' : ' is') + ' left out of your range: a note needs more than ' + S.rangeMin.toFixed(1) + 's in total to count' +
+      (LS.get(RANGE_KEY, null) ? ', unless it is within 2 semitones of your tested range. ' : '. ') +
       (S.brief.length > 1 ? 'They still count' : 'It still counts') + ' for accuracy.';
     insights.appendChild(d);
   }
@@ -2650,7 +2701,7 @@ function sayMarked(){
     btn.textContent = ana.includeSuspect ? 'Leave them out' : 'Count them anyway';
     btn.addEventListener('click', () => {
       ana.includeSuspect = !ana.includeSuspect;
-      ana.result = analyzeSinging(ana.raw, ANA_HOP, { includeSuspect: ana.includeSuspect });
+      ana.result = analyzeSinging(ana.raw, ANA_HOP, { includeSuspect: ana.includeSuspect, userRange: LS.get(RANGE_KEY, null) });
       renderAnalysis();
     });
     d.appendChild(btn);
