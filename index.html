@@ -1,0 +1,2083 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vocal Note Guide</title>
+<style>
+  :root{
+    --bg:#07090F;
+    --panel:#111726;
+    --panel-2:#1A2235;
+    --line:#26304a;
+    --blue:#3D8BFD;
+    --blue-dim:#2A5FA8;
+    --cyan:#5BC8F5;
+    --green:#3FD48A;
+    --red:#F5615C;
+    --amber:#F2B24C;
+    --text:#EAF0FA;
+    --text-dim:#8C9AB5;
+    --key-white:#DDE5F2;
+    --key-black:#080A11;
+    --sans:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+    --mono:'Cascadia Mono','Consolas','SF Mono',ui-monospace,monospace;
+    --display:'Segoe UI Semibold','Helvetica Neue',system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; background:var(--bg); color:var(--text); font-family:var(--sans);
+    display:flex; justify-content:center; padding:24px 16px 48px;
+  }
+  .wrap{ width:100%; max-width:660px; }
+  button{ font-family:var(--sans); }
+  button:disabled{ opacity:.4; cursor:not-allowed; }
+
+  header{ margin-bottom:18px; }
+  header .kicker{ color:var(--blue); font-size:13px; font-weight:500; margin-bottom:4px; }
+  header h1{ font-family:var(--display); font-weight:600; font-size:30px; margin:0; line-height:1.05; }
+  header p{ color:var(--text-dim); font-size:14px; margin:8px 0 0; max-width:54ch; line-height:1.5; }
+
+  .mode-toggle{ display:flex; gap:6px; margin-bottom:14px; }
+  .mode-btn{
+    flex:1; padding:11px 4px; border-radius:8px; border:1px solid var(--line);
+    background:var(--panel); color:var(--text-dim); font-size:13px; font-weight:500; cursor:pointer;
+  }
+  .mode-btn.active{ background:var(--blue); color:#06090F; border-color:var(--blue); }
+
+  .card{
+    background:var(--panel); border:1px solid var(--line); border-radius:14px;
+    padding:20px; margin-bottom:14px;
+  }
+  .tuner-top{ display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; gap:8px; }
+  .tuner-label{ font-size:12px; color:var(--text-dim); }
+  .hz-readout{ font-family:var(--mono); font-size:12px; color:var(--text-dim); }
+
+  /* Score HUD */
+  .score-hud{ display:none; gap:6px; background:var(--panel-2); border-radius:10px; padding:9px 10px; margin-bottom:12px; }
+  .score-item{ text-align:center; flex:1; }
+  .s-label{ display:block; font-size:10px; color:var(--text-dim); margin-bottom:2px; }
+  .s-value{ font-family:var(--display); font-weight:600; font-size:20px; color:var(--blue); line-height:1; }
+  .s-value.hit{ color:var(--green); }
+  .rec-dot{ display:none; width:8px; height:8px; border-radius:50%; background:var(--red); margin-left:6px; vertical-align:middle; animation:blink 1s infinite; }
+  @keyframes blink{ 50%{ opacity:.25; } }
+
+  /* Pitch trail */
+  .trail-wrap{ display:none; margin-bottom:12px; }
+  #trail{ display:block; width:100%; height:210px; border-radius:10px; background:var(--panel-2); }
+  .trail-legend{ display:flex; gap:14px; flex-wrap:wrap; font-size:11px; color:var(--text-dim); margin-top:7px; }
+  .trail-legend span{ display:inline-flex; align-items:center; gap:5px; }
+  .sw{ width:14px; height:4px; border-radius:2px; display:inline-block; }
+
+  .upcoming{ display:none; align-items:center; justify-content:center; gap:7px; margin-bottom:10px; min-height:30px; flex-wrap:wrap; }
+  .up-chip{ font-family:var(--mono); font-size:12px; padding:4px 9px; border-radius:7px; border:1px solid var(--line); color:var(--text-dim); }
+  .up-chip.now{ background:var(--cyan); color:#06090F; border-color:var(--cyan); font-weight:600; font-size:14px; padding:5px 12px; }
+  .up-chip.next{ color:var(--text); border-color:var(--blue-dim); }
+
+  .song-info-row{ display:none; text-align:center; font-size:13px; color:var(--text-dim); margin-bottom:2px; }
+  .song-info-row strong{ color:var(--cyan); font-weight:600; }
+
+  .note-display{ text-align:center; margin:4px 0 14px; }
+  .note-name{ font-family:var(--display); font-weight:600; font-size:84px; line-height:1; }
+  .note-name .octave{ font-size:38px; vertical-align:super; color:var(--blue); }
+  .song-mode .note-name{ font-size:54px; }
+  .song-mode .note-name .octave{ font-size:26px; }
+  .note-status{ font-size:14px; color:var(--text-dim); margin-top:4px; min-height:20px; }
+
+  .gauge{ position:relative; height:58px; margin:0 auto; max-width:420px; }
+  .gauge-track{
+    position:absolute; bottom:8px; left:0; right:0; height:6px; border-radius:3px; opacity:.85;
+    background:linear-gradient(90deg, var(--red), var(--green) 42%, var(--green) 58%, var(--red));
+  }
+  .gauge-center{ position:absolute; bottom:2px; left:50%; width:2px; height:20px; background:var(--text-dim); transform:translateX(-50%); }
+  .needle{
+    position:absolute; bottom:8px; left:50%; width:3px; height:32px; background:var(--text);
+    border-radius:2px; transform-origin:bottom center; transform:translateX(-50%) rotate(0deg);
+    transition:transform .08s linear, background .1s ease;
+  }
+  .gauge-labels{ display:flex; justify-content:space-between; font-family:var(--mono); font-size:10px; color:var(--text-dim); max-width:420px; margin:6px auto 0; }
+
+  /* Controls */
+  .section{ margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
+  .section-title{ font-size:12px; color:var(--text-dim); margin-bottom:10px; }
+  .file-label{ display:block; text-align:center; font-size:13px; color:var(--text-dim); margin:4px 0 10px; }
+  #songFile{ display:block; margin:0 auto 6px; color:var(--text-dim); font-size:13px; max-width:100%; }
+  .song-filename{ display:block; text-align:center; font-size:11px; color:var(--text-dim); font-family:var(--mono); margin-top:8px; word-break:break-all; }
+
+  .scrub-row{ display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+  .scrub-time{ font-family:var(--mono); font-size:12px; color:var(--text-dim); min-width:38px; text-align:center; }
+  input[type=range]{
+    -webkit-appearance:none; appearance:none; flex:1; height:6px; border-radius:3px;
+    background:var(--panel-2); outline:none; cursor:pointer; min-width:0;
+  }
+  input[type=range]::-webkit-slider-thumb{ -webkit-appearance:none; appearance:none; width:18px; height:18px; border-radius:50%; background:var(--blue); border:2px solid #06090F; }
+  input[type=range]::-moz-range-thumb{ width:18px; height:18px; border-radius:50%; background:var(--blue); border:2px solid #06090F; }
+
+  .btn-row{ display:flex; align-items:center; justify-content:center; gap:7px; flex-wrap:wrap; }
+  .t-btn{
+    padding:9px 13px; border-radius:8px; border:1px solid var(--line); background:var(--panel-2);
+    color:var(--text); font-size:13px; font-weight:500; cursor:pointer;
+  }
+  .t-btn:hover:not(:disabled){ border-color:var(--blue); }
+  .t-btn.primary{ background:var(--blue); color:#06090F; border-color:var(--blue); font-weight:600; }
+  .t-btn.danger{ border-color:rgba(245,97,92,.6); color:var(--red); }
+  .t-btn.danger.on{ background:var(--red); color:#06090F; }
+  .loop-row{ display:none; align-items:center; justify-content:center; gap:8px; margin-top:10px; font-size:12px; color:var(--text-dim); }
+  .badge{ font-family:var(--mono); font-size:11px; color:var(--cyan); border:1px solid var(--blue-dim); border-radius:6px; padding:3px 8px; }
+
+  .setting{ display:flex; align-items:center; gap:10px; margin-bottom:12px; flex-wrap:wrap; }
+  .setting-label{ font-size:12px; color:var(--text-dim); width:92px; flex-shrink:0; }
+  .stepper{ display:flex; align-items:center; gap:6px; }
+  .step-btn{ width:34px; height:34px; border-radius:8px; border:1px solid var(--line); background:var(--panel-2); color:var(--text); font-size:18px; cursor:pointer; line-height:1; }
+  .step-val{ font-family:var(--mono); font-size:13px; min-width:112px; text-align:center; }
+  .seg{ display:flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .seg button{ background:var(--panel-2); color:var(--text-dim); border:none; padding:8px 11px; font-size:13px; cursor:pointer; border-right:1px solid var(--line); }
+  .seg button:last-child{ border-right:none; }
+  .seg button.active{ background:var(--blue); color:#06090F; font-weight:600; }
+  .lat-val{ font-family:var(--mono); font-size:12px; color:var(--cyan); min-width:54px; text-align:right; }
+  .hint{ font-size:11px; color:var(--text-dim); line-height:1.45; margin:-4px 0 10px; }
+  .suggest{ display:none; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; color:var(--text-dim); margin:-4px 0 12px; }
+  .suggest strong{ color:var(--cyan); }
+  .link-btn{ background:none; border:1px solid var(--blue-dim); color:var(--cyan); border-radius:6px; padding:3px 9px; font-size:12px; cursor:pointer; }
+  .proc-status{ min-height:16px; font-size:12px; color:var(--amber); text-align:center; font-family:var(--mono); margin-top:4px; }
+
+  .take-row{ display:none; margin-top:12px; background:var(--panel-2); border-radius:10px; padding:12px; }
+  .take-info{ font-size:12px; color:var(--text-dim); margin-bottom:10px; text-align:center; }
+  .balance{ display:flex; align-items:center; gap:8px; font-size:11px; color:var(--text-dim); margin:10px 0 2px; }
+
+  .mic-hint{ text-align:center; color:var(--text-dim); font-size:13px; padding:12px 10px 4px; }
+  .mic-btn{
+    display:block; margin:10px auto 0; padding:12px 22px; border-radius:999px;
+    border:1px solid var(--blue); background:transparent; color:var(--blue); font-weight:600; font-size:14px; cursor:pointer;
+  }
+  .mic-btn.listening{ background:var(--blue); color:#06090F; }
+
+  /* Range test */
+  .range-step-title{ font-family:var(--display); font-weight:600; font-size:18px; text-align:center; margin-bottom:6px; }
+  .range-step-body{ font-size:13px; color:var(--text-dim); text-align:center; line-height:1.55; max-width:44ch; margin:0 auto; }
+  .captured-row{ display:none; justify-content:center; gap:28px; margin-top:14px; }
+  .captured-item{ text-align:center; }
+  .captured-item .label{ display:block; font-size:11px; color:var(--text-dim); margin-bottom:2px; }
+  .captured-item .value{ font-family:var(--display); font-weight:600; font-size:28px; color:var(--blue); line-height:1; }
+  .hold-meter{ display:none; height:6px; background:var(--panel-2); border-radius:3px; margin:14px auto 0; max-width:280px; overflow:hidden; }
+  .hold-fill{ height:100%; width:0%; background:var(--green); transition:width .1s linear; }
+
+  /* Panels */
+  .panel{ display:none; }
+  .result-head{ display:flex; justify-content:space-between; align-items:flex-end; padding-bottom:12px; border-bottom:1px solid var(--line); margin-bottom:12px; gap:12px; }
+  .result-kicker{ font-size:11px; color:var(--text-dim); margin-bottom:2px; }
+  .result-type{ font-family:var(--display); font-weight:600; font-size:28px; line-height:1; color:var(--blue); }
+  .result-range{ font-family:var(--mono); font-size:13px; text-align:right; }
+  .result-note{ font-size:13px; color:var(--text-dim); line-height:1.55; margin-bottom:10px; }
+  .match-section{ margin-top:14px; }
+  .match-title{ font-size:12px; color:var(--text-dim); margin-bottom:8px; }
+  .match-row{ display:flex; justify-content:space-between; align-items:center; gap:12px; padding:8px 0; border-bottom:1px solid #1c2438; font-size:13px; }
+  .match-row:last-child{ border-bottom:none; }
+  .match-name .sub{ display:block; font-size:11px; color:var(--text-dim); margin-top:1px; }
+  .fit{ font-family:var(--mono); font-size:11px; padding:3px 8px; border-radius:6px; white-space:nowrap; flex-shrink:0; }
+  .fit-good{ color:var(--green); border:1px solid rgba(63,212,138,.4); }
+  .fit-stretch{ color:var(--cyan); border:1px solid rgba(91,200,245,.4); }
+  .fit-hard{ color:var(--red); border:1px solid rgba(245,97,92,.4); }
+  .bd-row{ display:grid; grid-template-columns:92px 1fr 44px; gap:10px; align-items:center; padding:6px 0; font-size:13px; }
+  .bd-label{ color:var(--text-dim); font-size:12px; }
+  .bd-track{ height:8px; background:var(--panel-2); border-radius:4px; position:relative; }
+  .bd-fill{ position:absolute; top:0; bottom:0; left:0; border-radius:4px; }
+  .bd-pct{ font-family:var(--mono); font-size:12px; text-align:right; }
+
+  .collapse{ padding:0; overflow:hidden; }
+  .collapse-head{ display:flex; align-items:center; justify-content:space-between; padding:15px 20px; cursor:pointer; user-select:none; }
+  .collapse-head h2{ font-family:var(--display); font-weight:600; font-size:18px; margin:0; }
+  .chev{ color:var(--blue); font-size:13px; font-weight:500; }
+  .collapse-body{ padding:0 20px 18px; display:none; }
+  .collapse.open .collapse-body{ display:block; }
+
+  .stats-row{ display:flex; gap:18px; flex-wrap:wrap; padding:4px 0 12px; }
+  .stat .label{ font-size:11px; color:var(--text-dim); display:block; margin-bottom:2px; }
+  .stat .value{ font-family:var(--display); font-weight:600; font-size:22px; color:var(--blue); line-height:1; }
+  #histChart{ display:block; width:100%; height:120px; background:var(--panel-2); border-radius:10px; margin-bottom:10px; }
+  .hist-row{ display:grid; grid-template-columns:1fr auto auto; gap:12px; align-items:center; padding:7px 0; border-bottom:1px solid #1c2438; font-size:12px; }
+  .hist-row:last-child{ border-bottom:none; }
+  .hist-when{ color:var(--text); }
+  .hist-when .sub{ display:block; color:var(--text-dim); font-size:11px; }
+  .hist-acc{ font-family:var(--mono); }
+  .hist-score{ font-family:var(--mono); color:var(--text-dim); }
+  .empty{ font-size:13px; color:var(--text-dim); padding:6px 0; }
+
+  .map-sub{ font-size:13px; color:var(--text-dim); margin-bottom:12px; line-height:1.5; }
+  .map-progress{ font-family:var(--mono); font-size:12px; color:var(--blue); }
+  .range-summary{ display:none; gap:18px; flex-wrap:wrap; padding:8px 0 14px; border-bottom:1px solid var(--line); margin-bottom:12px; }
+  .map-list{ max-height:300px; overflow-y:auto; position:relative; }
+  .map-row{ display:grid; grid-template-columns:52px 74px 1fr auto; gap:10px; align-items:center; padding:7px 0; border-bottom:1px solid #1c2438; font-size:13px; cursor:pointer; }
+  .map-time{ font-family:var(--mono); font-size:12px; color:var(--text-dim); }
+  .map-note{ font-family:var(--mono); font-size:14px; font-weight:500; }
+  .map-bar-track{ height:8px; background:var(--panel-2); border-radius:4px; position:relative; }
+  .map-bar{ position:absolute; top:0; bottom:0; background:var(--blue-dim); border-radius:4px; }
+  .map-row.playhead{ background:rgba(61,139,253,.10); }
+  .map-row.playhead .map-note{ color:var(--blue); }
+  .map-row.uncertain .map-note{ color:var(--text-dim); }
+  .map-row.uncertain .map-bar{ background:#494f5e; }
+  .q-tag{ font-family:var(--mono); font-size:10px; color:#b39b62; border:1px solid #5c5030; border-radius:5px; padding:1px 5px; }
+  .jump-btn{ background:none; border:1px solid var(--line); color:var(--text-dim); border-radius:6px; font-size:11px; padding:3px 8px; cursor:pointer; }
+  .jump-btn:hover{ border-color:var(--blue); color:var(--blue); }
+  .map-legend{ font-size:11px; color:var(--text-dim); margin-top:10px; padding-top:10px; border-top:1px solid var(--line); line-height:1.5; }
+
+  /* Piano */
+  .piano-label{ font-size:12px; color:var(--text-dim); margin-bottom:10px; }
+  .piano-scroll{ overflow-x:auto; padding-bottom:10px; -webkit-overflow-scrolling:touch; }
+  .piano{ position:relative; display:flex; height:140px; width:max-content; }
+  .white-key{
+    position:relative; width:36px; height:140px; background:var(--key-white); border:1px solid #2c3448;
+    border-radius:0 0 6px 6px; cursor:pointer; display:flex; align-items:flex-end; justify-content:center;
+    padding-bottom:8px; flex-shrink:0;
+  }
+  .white-key span{ font-family:var(--mono); font-size:10px; color:#4a5468; }
+  .black-key{ position:absolute; width:22px; height:86px; background:var(--key-black); border-radius:0 0 4px 4px; cursor:pointer; z-index:2; }
+  .white-key.in-song{ background:#9fc4f5; }
+  .black-key.in-song{ background:#25497e; }
+  .white-key.target{ background:var(--blue); }
+  .white-key.target span{ color:#06090F; font-weight:600; }
+  .black-key.target{ background:var(--blue); }
+  .white-key.song-live{ background:var(--cyan) !important; }
+  .white-key.song-live span{ color:#06090F; font-weight:600; }
+  .black-key.song-live{ background:#2f93c4 !important; }
+  .white-key.user-live, .black-key.user-live{ box-shadow:inset 0 -7px 0 var(--green); }
+  .white-key.song-live.user-live, .black-key.song-live.user-live{ background:var(--green) !important; }
+  .legend{ display:flex; gap:16px; margin-top:12px; font-size:12px; color:var(--text-dim); flex-wrap:wrap; }
+  .legend span{ display:inline-flex; align-items:center; gap:6px; }
+  .dot{ width:8px; height:8px; border-radius:50%; display:inline-block; }
+
+  @media (max-width:480px){
+    body{ padding:18px 12px 40px; }
+    .card{ padding:16px; }
+    .note-name{ font-size:70px; }
+    .setting-label{ width:100%; }
+    .step-val{ min-width:96px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="kicker">Vocal reference tool</div>
+    <h1>Sing Each Note</h1>
+    <p>Hear any note with its octave, test your voice, follow a song's melody on a live pitch trail, change its key or speed, record takes and track your progress.</p>
+  </header>
+
+  <div class="mode-toggle">
+    <button class="mode-btn active" id="modeHear">Reference</button>
+    <button class="mode-btn" id="modeMic">Test note</button>
+    <button class="mode-btn" id="modeSong">With song</button>
+    <button class="mode-btn" id="modeRange">My range</button>
+  </div>
+
+  <div class="card" id="tuner">
+    <div class="tuner-top">
+      <span class="tuner-label" id="tunerLabel">Reference note</span>
+      <span class="hz-readout" id="hzReadout">— Hz</span>
+    </div>
+
+    <div class="score-hud" id="scoreHud">
+      <div class="score-item"><span class="s-label">Score<span class="rec-dot" id="hudRec"></span></span><span class="s-value" id="hudScore">0</span></div>
+      <div class="score-item"><span class="s-label">Accuracy</span><span class="s-value" id="hudAcc">—</span></div>
+      <div class="score-item"><span class="s-label">Streak</span><span class="s-value" id="hudStreak">0</span></div>
+      <div class="score-item"><span class="s-label">Best</span><span class="s-value" id="hudBest">0</span></div>
+    </div>
+
+    <div class="trail-wrap" id="trailWrap">
+      <canvas id="trail"></canvas>
+      <div class="trail-legend">
+        <span><i class="sw" style="background:var(--cyan)"></i>Singer</span>
+        <span><i class="sw" style="background:var(--green)"></i>You, on it</span>
+        <span><i class="sw" style="background:var(--red)"></i>You, off</span>
+        <span><i class="sw" style="background:var(--amber)"></i>Last take</span>
+      </div>
+    </div>
+
+    <div class="upcoming" id="upcoming"></div>
+
+    <div class="song-info-row" id="songInfoRow">
+      Track is singing: <strong id="songNoteName">—</strong>
+      <span id="songHz" class="hz-readout" style="margin-left:8px;">— Hz</span>
+    </div>
+
+    <div class="note-display">
+      <div class="note-name" id="noteName">—</div>
+      <div class="note-status" id="noteStatus">Tap a key below to begin</div>
+    </div>
+
+    <div class="gauge">
+      <div class="gauge-track"></div>
+      <div class="gauge-center"></div>
+      <div class="needle" id="needle"></div>
+    </div>
+    <div class="gauge-labels"><span>FLAT</span><span>IN TUNE</span><span>SHARP</span></div>
+
+    <!-- Song mode -->
+    <div id="songControls" style="display:none;">
+      <div class="section">
+        <label class="file-label" for="songFile">Load your isolated vocal track (WAV, MP3, M4A)</label>
+        <input type="file" id="songFile" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac">
+        <span class="song-filename" id="songFilename"></span>
+      </div>
+
+      <div id="transport" style="display:none;">
+        <div class="section">
+          <div class="scrub-row">
+            <span class="scrub-time" id="curTime">0:00</span>
+            <input type="range" id="scrubber" min="0" max="1000" value="0" step="1" aria-label="Song position">
+            <span class="scrub-time" id="totTime">0:00</span>
+          </div>
+          <div class="btn-row">
+            <button class="t-btn" id="back5">« 5s</button>
+            <button class="t-btn primary" id="songPlayBtn">Play</button>
+            <button class="t-btn" id="fwd5">5s »</button>
+            <button class="t-btn" id="setLoopA">Set A</button>
+            <button class="t-btn" id="setLoopB">Set B</button>
+            <button class="t-btn" id="clearLoop">Clear loop</button>
+          </div>
+          <div class="loop-row" id="loopRow"><span>Looping</span><span class="badge" id="loopBadge">A — B</span></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Practice settings</div>
+          <div class="setting">
+            <span class="setting-label">Key</span>
+            <div class="stepper">
+              <button class="step-btn" id="keyDown" aria-label="Key down">−</button>
+              <span class="step-val" id="keyVal">Original</span>
+              <button class="step-btn" id="keyUp" aria-label="Key up">+</button>
+            </div>
+          </div>
+          <div class="suggest" id="keySuggest"><span id="keySuggestText"></span><button class="link-btn" id="keySuggestApply">Apply</button></div>
+          <div class="setting">
+            <span class="setting-label">Speed</span>
+            <div class="seg" id="speedSeg">
+              <button data-speed="0.5">50%</button>
+              <button data-speed="0.75">75%</button>
+              <button data-speed="0.9">90%</button>
+              <button data-speed="1" class="active">100%</button>
+            </div>
+          </div>
+          <div class="setting">
+            <span class="setting-label">Timing offset</span>
+            <input type="range" id="latencySlider" min="0" max="500" step="10" value="120" aria-label="Timing offset">
+            <span class="lat-val" id="latencyVal">120 ms</span>
+          </div>
+          <div class="hint">How far behind the track you and your mic are. Raise it if you sing correctly but score low.</div>
+          <div class="proc-status" id="procStatus"></div>
+        </div>
+
+        <div class="section">
+          <div class="section-title">Sing</div>
+          <div class="btn-row">
+            <button class="t-btn primary" id="scoreBtn">Start scored run</button>
+            <button class="t-btn danger" id="recBtn">Record take</button>
+          </div>
+          <div class="take-row" id="takeRow">
+            <div class="take-info" id="takeInfo">Last take</div>
+            <div class="btn-row">
+              <button class="t-btn primary" id="compareBtn">Play take vs song</button>
+              <button class="t-btn" id="downloadTake">Download take</button>
+            </div>
+            <div class="balance">
+              <span>Song</span>
+              <input type="range" id="balance" min="0" max="100" value="50" aria-label="Song and take balance">
+              <span>You</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Range mode -->
+    <div id="rangeControls" style="display:none;">
+      <div class="section">
+        <div class="range-step-title" id="rangeStepTitle">Find your comfortable range</div>
+        <div class="range-step-body" id="rangeStepBody">This finds the lowest and highest notes you can sing comfortably, not the extremes you can force. Stop if anything feels tight.</div>
+        <div class="captured-row" id="capturedRow">
+          <div class="captured-item"><span class="label">Lowest</span><span class="value" id="capLow">—</span></div>
+          <div class="captured-item"><span class="label">Highest</span><span class="value" id="capHigh">—</span></div>
+        </div>
+        <div class="hold-meter" id="holdMeter"><div class="hold-fill" id="holdFill"></div></div>
+        <div class="btn-row" style="margin-top:14px;">
+          <button class="t-btn primary" id="rangeActionBtn">Start range test</button>
+          <button class="t-btn" id="rangeResetBtn">Reset</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="micControls" style="display:none;">
+      <div class="mic-hint" id="micHint">Allow microphone access, then sing steadily. Use headphones with a song.</div>
+      <button class="mic-btn" id="micBtn">Start listening</button>
+    </div>
+  </div>
+
+  <!-- Scorecard -->
+  <div class="card panel" id="scorePanel">
+    <div class="result-head">
+      <div><div class="result-kicker">Scored run</div><div class="result-type" id="finalGrade">—</div></div>
+      <div class="result-range" id="finalScore">—</div>
+    </div>
+    <div id="breakdown"></div>
+    <div class="match-section">
+      <div class="match-title">What to work on (tap to hear the note)</div>
+      <div id="weakSpots"></div>
+    </div>
+    <div class="btn-row" style="margin-top:14px;"><button class="t-btn" id="closeScore">Close</button></div>
+  </div>
+
+  <!-- Progress history -->
+  <div class="card panel collapse" id="histPanel">
+    <div class="collapse-head" data-collapse="histPanel"><h2>Progress</h2><span class="chev">Show</span></div>
+    <div class="collapse-body">
+      <div class="stats-row" id="histStats"></div>
+      <canvas id="histChart"></canvas>
+      <div id="histList"></div>
+      <div class="btn-row" style="margin-top:12px;"><button class="t-btn" id="clearHist">Clear this song's history</button></div>
+    </div>
+  </div>
+
+  <!-- Note map -->
+  <div class="card panel collapse" id="mapPanel">
+    <div class="collapse-head" data-collapse="mapPanel"><h2>Note map</h2><span class="chev">Show</span></div>
+    <div class="collapse-body">
+      <div class="map-sub" id="mapSub">Every sustained note the singer hits, in order.</div>
+      <div class="range-summary" id="rangeSummary">
+        <div class="stat"><span class="label">Lowest note</span><span class="value" id="rangeLow">—</span></div>
+        <div class="stat"><span class="label">Highest note</span><span class="value" id="rangeHigh">—</span></div>
+        <div class="stat"><span class="label">Span</span><span class="value" id="rangeSpan">—</span></div>
+      </div>
+      <div class="map-list" id="mapList"></div>
+      <div class="map-legend" id="mapLegend"></div>
+    </div>
+  </div>
+
+  <!-- Range results -->
+  <div class="card panel" id="resultPanel">
+    <div class="result-head">
+      <div><div class="result-kicker">Your voice</div><div class="result-type" id="resultType">—</div></div>
+      <div class="result-range" id="resultRange">—</div>
+    </div>
+    <div class="result-note" id="resultNote"></div>
+    <div class="match-section"><div class="match-title">Songs that sit in your range</div><div id="songMatches"></div></div>
+    <div class="match-section"><div class="match-title">Vocalists with a similar range</div><div id="artistMatches"></div></div>
+  </div>
+
+  <div>
+    <div class="piano-label">Reference keyboard — C2 to C6</div>
+    <div class="piano-scroll" id="pianoScroll"><div class="piano" id="piano"></div></div>
+    <div class="legend">
+      <span><span class="dot" style="background:var(--blue)"></span>Selected</span>
+      <span><span class="dot" style="background:var(--cyan)"></span>Singer now</span>
+      <span><span class="dot" style="background:var(--green)"></span>You</span>
+      <span><span class="dot" style="background:#9fc4f5"></span>Notes in the song</span>
+    </div>
+  </div>
+
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+// =====================================================================
+// Note helpers
+// =====================================================================
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function noteToFreq(m){ return 440 * Math.pow(2, (m - 69) / 12); }
+function freqToMidi(f){ return 69 + 12 * Math.log2(f / 440); }
+function midiToNoteName(m){
+  const r = Math.round(m);
+  return { name: NOTE_NAMES[((r % 12) + 12) % 12], octave: Math.floor(r / 12) - 1, rounded: r };
+}
+function midiLabel(m){ const n = midiToNoteName(m); return n.name + n.octave; }
+function fmtTime(s){
+  if(!isFinite(s) || s < 0) s = 0;
+  return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+}
+function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
+function keyLabel(s){ return s === 0 ? 'Original' : (s > 0 ? '+' : '−') + Math.abs(s) + ' semitone' + (Math.abs(s) === 1 ? '' : 's'); }
+function keyShort(s){ return s === 0 ? 'orig key' : 'key ' + (s > 0 ? '+' : '−') + Math.abs(s); }
+
+// =====================================================================
+// DSP-START  (no DOM in this block; it is unit-tested on its own)
+// =====================================================================
+const MONO_SR = 22050;
+let lastClarity = 0;      // 1 - YIN dip depth: ~0.9 for one clean voice
+let lastRivalRatio = 0;   // strength of a competing, non-harmonic period (a second voice)
+const yinScratch = { d: new Float32Array(1), size: 0 };
+
+// YIN pitch detector (de Cheveigné & Kawahara). Returns Hz or -1.
+// maxDip: worst dip still accepted when no dip falls under the strict threshold.
+function detectPitch(x, sr, maxDip){
+  const n = x.length;
+  let rms = 0;
+  for(let i = 0; i < n; i++) rms += x[i] * x[i];
+  rms = Math.sqrt(rms / n);
+  if(rms < 0.008) return -1;
+
+  const tauMin = Math.max(2, Math.floor(sr / 1050));
+  const tauMax = Math.min(Math.floor(sr / 65), Math.floor(n / 2));
+  const W = n - tauMax;
+  if(tauMax <= tauMin + 2 || W < 64) return -1;
+  if(yinScratch.size < tauMax + 2){ yinScratch.d = new Float32Array(tauMax + 2); yinScratch.size = tauMax + 2; }
+  const d = yinScratch.d;
+
+  // difference function, then cumulative-mean normalisation in place
+  let running = 0;
+  d[0] = 1;
+  for(let tau = 1; tau <= tauMax; tau++){
+    let s = 0;
+    for(let j = 0; j < W; j++){ const df = x[j] - x[j + tau]; s += df * df; }
+    running += s;
+    d[tau] = running > 0 ? s * tau / running : 1;
+  }
+
+  // first dip under the threshold, walked down to its local minimum.
+  // Taking the FIRST qualifying dip (shortest period) is what stops YIN
+  // from reporting an octave too low; the 1050 Hz ceiling stops too high.
+  const THRESH = 0.15;
+  let tau = -1;
+  for(let t = tauMin; t <= tauMax; t++){
+    if(d[t] < THRESH){
+      while(t + 1 <= tauMax && d[t + 1] < d[t]) t++;
+      tau = t; break;
+    }
+  }
+  if(tau === -1){
+    let best = Infinity, bt = -1;
+    for(let t = tauMin; t <= tauMax; t++){ if(d[t] < best){ best = d[t]; bt = t; } }
+    if(bt === -1 || best > maxDip) return -1;
+    tau = bt;
+  }
+
+  // Harmony check. Two voices a fifth/fourth/third apart repeat together at a
+  // long shared period, which YIN reads as a phantom note an octave or more
+  // below both singers. That shared period has partial dips at tau/2, /3, /4
+  // (the real voices). A single voice keeps those above ~0.77 even when gritty;
+  // harmonies drop to ~0.7 or lower, and the louder voice's dip goes deep.
+  let subMin = 9, subTau = -1;
+  for(const k of [2, 3, 4]){
+    const cc = tau / k;
+    if(cc < tauMin) break;
+    for(let t = Math.max(tauMin, Math.floor(cc) - 2); t <= Math.min(tauMax, Math.ceil(cc) + 2); t++){
+      if(d[t] < subMin){ subMin = d[t]; subTau = t; }
+    }
+  }
+  // A sub-dip alone also happens on a single voice whose 2nd harmonic is louder
+  // than its fundamental, so confirm with the harmonic series: one real voice has
+  // a continuous series, but G3+D4 seen as a phantom G2 has no 1st, 5th or 7th.
+  let composite = false;
+  if(subTau > 0 && subMin < 0.72){
+    const A = harmonicAmps(x, sr, sr / tau, 8);
+    const mx = Math.max(...A);
+    let top = 0;
+    for(let h = 0; h < A.length; h++) if(A[h] >= 0.2 * mx) top = h + 1;
+    let missing = 0;
+    for(let h = 0; h < top; h++) if(A[h] < 0.1 * mx) missing++;
+    composite = missing >= 2;
+  }
+  const atEdge = tau >= tauMax - 2;      // a "dip" at the search edge is not a real period
+  if(composite){                         // never report the phantom: take the strongest real voice
+    tau = subTau;
+    while(tau + 1 <= tauMax && d[tau + 1] < d[tau]) tau++;
+    while(tau - 1 >= tauMin && d[tau - 1] < d[tau]) tau--;
+  } else if(atEdge){
+    return -1;
+  }
+  const dmin = d[tau];
+
+  let fine = tau;
+  if(tau > tauMin && tau < tauMax){
+    const a = d[tau - 1], b = d[tau], c = d[tau + 1];
+    const den = a + c - 2 * b;
+    if(den !== 0) fine = tau + (a - c) / (2 * den);
+  }
+
+  // Rival: another clear dip that is not a multiple or divisor of the chosen
+  // period. One voice only dips at tau, 2tau, 3tau...; two voices do not.
+  let rival = 1;
+  for(let t = tauMin + 1; t < tauMax; t++){
+    if(d[t] < d[t - 1] && d[t] <= d[t + 1] && d[t] < 0.5){
+      const r = t / tau, ri = Math.round(r);
+      const r2 = tau / t, ri2 = Math.round(r2);
+      if((ri >= 1 && Math.abs(r - ri) < 0.07) || (ri2 >= 1 && Math.abs(r2 - ri2) < 0.07)) continue;
+      if(d[t] < rival) rival = d[t];
+    }
+  }
+  lastClarity = Math.max(0, Math.min(1, 1 - dmin));
+  lastRivalRatio = composite ? 1 : (rival >= 1 ? 0 : (1 - rival) / Math.max(1e-6, 1 - dmin));
+
+  const f = sr / fine;
+  if(f < 65 || f > 1050) return -1;
+  return f;
+}
+
+// Magnitudes of harmonics 1..H of f0 in frame x (Hann-windowed Goertzel).
+const hannCache = {};
+function harmonicAmps(x, sr, f0, H){
+  const n = x.length;
+  let win = hannCache[n];
+  if(!win){ win = hannCache[n] = new Float32Array(n); for(let i = 0; i < n; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)); }
+  const out = [];
+  for(let h = 1; h <= H; h++){
+    const f = h * f0;
+    if(f > sr * 0.45) break;
+    const c = 2 * Math.cos(2 * Math.PI * f / sr);
+    let s1 = 0, s2 = 0;
+    for(let i = 0; i < n; i++){ const s0 = x[i] * win[i] + c * s1 - s2; s2 = s1; s1 = s0; }
+    out.push(Math.sqrt(Math.max(0, s1 * s1 + s2 * s2 - c * s1 * s2)));
+  }
+  return out;
+}
+
+function decimate2(src, dst){
+  const n = dst.length;
+  for(let i = 0; i < n; i++) dst[i] = 0.5 * (src[2 * i] + src[2 * i + 1]);
+  return dst;
+}
+
+const yieldTick = () => new Promise(r => setTimeout(r, 0));
+
+// Pitch track of a whole mono signal, one frame every 50 ms.
+async function analyzeFrames(data, sr, onProgress){
+  const win = 1024, hop = Math.round(sr * 0.05);
+  const total = Math.max(0, Math.floor((data.length - win) / hop));
+  const out = [];
+  let step = 0;
+  while(step < total){
+    const deadline = Date.now() + 30;
+    while(step < total && Date.now() < deadline){
+      const start = step * hop;
+      const f = detectPitch(data.subarray(start, start + win), sr, 0.45);
+      const ok = f > 0;
+      out.push({ t: (start + win / 2) / sr, midi: ok ? freqToMidi(f) : null,
+                 clarity: ok ? lastClarity : 0, rival: ok ? lastRivalRatio : 0 });
+      step++;
+    }
+    if(onProgress) onProgress(step / Math.max(1, total));
+    await yieldTick();
+  }
+  return out;
+}
+
+function medianSmooth(raw, windowSize){
+  const out = [], half = Math.floor(windowSize / 2);
+  for(let i = 0; i < raw.length; i++){
+    const f = raw[i];
+    if(f.midi === null){ out.push(f); continue; }
+    const vals = [];
+    for(let j = Math.max(0, i - half); j <= Math.min(raw.length - 1, i + half); j++){
+      if(raw[j].midi !== null) vals.push(raw[j].midi);
+    }
+    vals.sort((a, b) => a - b);
+    out.push({ t: f.t, midi: vals[Math.floor(vals.length / 2)], clarity: f.clarity, rival: f.rival });
+  }
+  return out;
+}
+
+function rejectOutliers(raw){
+  const present = raw.filter(f => f.midi !== null).map(f => f.midi).sort((a, b) => a - b);
+  if(present.length < 10) return raw;
+  const med = present[Math.floor(present.length / 2)];
+  return raw.map(f => (f.midi !== null && Math.abs(f.midi - med) > 14)
+    ? { t: f.t, midi: null, clarity: 0, rival: 0 } : f);
+}
+
+const SHAKY_CLARITY = 0.75, SHAKY_RIVAL = 0.85;
+function buildSegments(rawInput){
+  const raw = rejectOutliers(medianSmooth(rawInput, 5));
+  const segs = [];
+  let cur = null;
+  for(const f of raw){
+    const note = f.midi === null ? null : Math.round(f.midi);
+    if(note === null){ if(cur){ segs.push(cur); cur = null; } continue; }
+    const shaky = f.clarity < SHAKY_CLARITY || f.rival > SHAKY_RIVAL;
+    if(cur && cur.note === note){ cur.end = f.t; cur.frames++; if(shaky) cur.shaky++; }
+    else { if(cur) segs.push(cur); cur = { note, start: f.t, end: f.t, frames: 1, shaky: shaky ? 1 : 0 }; }
+  }
+  if(cur) segs.push(cur);
+  return segs.filter(s => s.end - s.start >= 0.15).map(s => ({
+    note: s.note, start: +s.start.toFixed(3), end: +s.end.toFixed(3),
+    uncertain: s.frames > 0 && s.shaky / s.frames > 0.4
+  }));
+}
+
+// WSOLA time-stretch: output length = input length * alpha, pitch unchanged.
+// Playing the result at rate p then gives key shift p at speed p/alpha.
+async function wsolaStretch(x, alpha, onProgress, isCancelled){
+  const N = 1024, Hs = 512, delta = 220, corrLen = 384;
+  const Ha = Hs / alpha;
+  const outLen = Math.ceil(x.length * alpha);
+  const y = new Float32Array(outLen + N);
+  const wsum = new Float32Array(outLen + N);
+  const win = new Float32Array(N);
+  for(let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+  const frames = Math.floor(outLen / Hs) + 1;
+  let k = 0, prevPos = 0;
+
+  while(k < frames){
+    const deadline = Date.now() + 30;
+    while(k < frames && Date.now() < deadline){
+      const outPos = k * Hs;
+      const nominal = Math.round(k * Ha);
+      let pos = nominal;
+      if(k > 0){
+        const target = prevPos + Hs;               // natural continuation of last frame
+        const lo = Math.max(0, nominal - delta);
+        const hi = Math.min(x.length - N - 1, nominal + delta);
+        if(hi >= lo && target + corrLen < x.length){
+          let best = -Infinity;
+          for(let p = lo; p <= hi; p += 2){
+            let s = 0;
+            for(let j = 0; j < corrLen; j += 2) s += x[p + j] * x[target + j];
+            if(s > best){ best = s; pos = p; }
+          }
+        }
+      }
+      if(pos < 0) pos = 0;
+      for(let i = 0; i < N; i++){
+        const src = pos + i;
+        y[outPos + i] += (src < x.length ? x[src] : 0) * win[i];
+        wsum[outPos + i] += win[i];
+      }
+      prevPos = pos;
+      k++;
+    }
+    if(isCancelled && isCancelled()) return null;
+    if(onProgress) onProgress(k / frames);
+    await yieldTick();
+  }
+  for(let i = 0; i < outLen; i++) if(wsum[i] > 1e-9) y[i] /= wsum[i];
+  return y.subarray(0, outLen);
+}
+
+// Key that best fits a song range into a singer's range (penalises going over the top more).
+function suggestShift(userLow, userHigh, songLow, songHigh){
+  let best = 0, bestPen = Infinity;
+  for(let s = -7; s <= 7; s++){
+    const pen = Math.max(0, songHigh + s - userHigh) * 2 + Math.max(0, userLow - (songLow + s));
+    if(pen < bestPen || (pen === bestPen && Math.abs(s) < Math.abs(best))){ bestPen = pen; best = s; }
+  }
+  return { shift: best, penalty: bestPen };
+}
+// DSP-END
+// =====================================================================
+
+// =====================================================================
+// Storage (browser only, never leaves the device)
+// =====================================================================
+const LS = {
+  get(k, fallback){ try{ const v = localStorage.getItem(k); return v === null ? fallback : JSON.parse(v); }catch(e){ return fallback; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); return true; }catch(e){ return false; } },
+  del(k){ try{ localStorage.removeItem(k); }catch(e){} }
+};
+const HIST_KEY = 'vng_history_v1';
+const RANGE_KEY = 'vng_range_v1';
+const MAP_PREFIX = 'vng_map_v3|';
+
+// =====================================================================
+// Shared elements and state
+// =====================================================================
+const statusEl = $('noteStatus');
+const piano = $('piano');
+let currentMode = 'hear';
+let audioCtx = null;
+let selectedMidi = null;
+
+function ensureAudioCtx(){
+  if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+
+let toneOsc = null;
+function playTone(midi){
+  const ctx = ensureAudioCtx();
+  ctx.resume();
+  if(toneOsc){ try{ toneOsc.stop(); }catch(e){} }
+  const osc = ctx.createOscillator(), gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.value = noteToFreq(midi);
+  gain.gain.setValueAtTime(0, ctx.currentTime);
+  gain.gain.linearRampToValueAtTime(0.22, ctx.currentTime + 0.04);
+  gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 1.4);
+  osc.connect(gain); gain.connect(ctx.destination);
+  osc.start(); osc.stop(ctx.currentTime + 1.45);
+  toneOsc = osc;
+}
+
+// =====================================================================
+// Piano
+// =====================================================================
+const START_MIDI = 36, END_MIDI = 84, WHITE_W = 36;
+const WHITE_SET = new Set(['C','D','E','F','G','A','B']);
+const keyEls = {};
+(function buildPiano(){
+  const whiteX = {};
+  let wi = 0;
+  for(let m = START_MIDI; m <= END_MIDI; m++){
+    const { name, octave } = midiToNoteName(m);
+    if(!WHITE_SET.has(name)) continue;
+    const k = document.createElement('div');
+    k.className = 'white-key'; k.dataset.midi = m;
+    const lab = document.createElement('span'); lab.textContent = name + octave; k.appendChild(lab);
+    whiteX[m] = wi * WHITE_W; piano.appendChild(k); keyEls[m] = k; wi++;
+  }
+  piano.style.width = (wi * WHITE_W) + 'px';
+  for(let m = START_MIDI; m <= END_MIDI; m++){
+    const { name } = midiToNoteName(m);
+    if(WHITE_SET.has(name)) continue;
+    let p = m - 1; while(!(p in whiteX)) p--;
+    const k = document.createElement('div');
+    k.className = 'black-key'; k.dataset.midi = m;
+    k.style.left = (whiteX[p] + WHITE_W - 11) + 'px';
+    piano.appendChild(k); keyEls[m] = k;
+  }
+})();
+
+piano.addEventListener('click', e => {
+  const k = e.target.closest('.white-key, .black-key');
+  if(k) selectNote(parseInt(k.dataset.midi, 10));
+});
+
+function selectNote(midi, { play = true } = {}){
+  selectedMidi = midi;
+  document.querySelectorAll('.target').forEach(el => el.classList.remove('target'));
+  if(keyEls[midi]) keyEls[midi].classList.add('target');
+  showBigNote(midi);
+  $('hzReadout').textContent = noteToFreq(midi).toFixed(1) + ' Hz';
+  if(currentMode === 'hear'){ statusEl.textContent = 'Reference tone playing'; if(play) playTone(midi); }
+  else if(currentMode === 'mic'){ statusEl.textContent = 'Now sing this note — watch the needle'; }
+  else if(play){ playTone(midi); }
+}
+
+function showBigNote(midi){
+  const n = midiToNoteName(midi);
+  const el = $('noteName');
+  el.textContent = n.name;
+  const o = document.createElement('span'); o.className = 'octave'; o.textContent = n.octave;
+  el.appendChild(o);
+}
+
+const liveRef = { song: null, user: null };
+function setLiveKey(midi, cls, which){
+  if(liveRef[which] === midi) return;
+  if(liveRef[which] !== null && keyEls[liveRef[which]]) keyEls[liveRef[which]].classList.remove(cls);
+  if(midi !== null && keyEls[midi]) keyEls[midi].classList.add(cls);
+  liveRef[which] = midi;
+}
+function clearLiveKeys(){ setLiveKey(null, 'song-live', 'song'); setLiveKey(null, 'user-live', 'user'); }
+function scrollPianoTo(midi){
+  const el = keyEls[midi]; if(!el) return;
+  const sc = $('pianoScroll');
+  if(el.offsetLeft < sc.scrollLeft + 40 || el.offsetLeft + el.offsetWidth > sc.scrollLeft + sc.clientWidth - 40){
+    sc.scrollLeft = el.offsetLeft - sc.clientWidth / 2;
+  }
+}
+
+// =====================================================================
+// Needle
+// =====================================================================
+const needle = $('needle');
+function setNeedle(cents){
+  const c = clamp(cents, -50, 50);
+  needle.style.transform = 'translateX(-50%) rotate(' + (c / 50 * 60) + 'deg)';
+  needle.style.background = Math.abs(c) < 15 ? 'var(--green)' : 'var(--red)';
+}
+function resetNeedle(){ needle.style.transform = 'translateX(-50%) rotate(0deg)'; needle.style.background = 'var(--text)'; }
+
+function statusForDiff(diff){
+  const ad = Math.abs(diff), oct = Math.round(diff / 12), mod = ad % 12;
+  if(ad * 100 < 15) return 'Matching';
+  if((mod < 0.4 || mod > 11.6) && Math.abs(oct) >= 1){
+    return 'Right note, wrong octave — you are ' + (oct > 0 ? 'higher' : 'lower') + ' by ' + Math.abs(oct) + ' octave' + (Math.abs(oct) > 1 ? 's' : '');
+  }
+  return diff > 0 ? 'You are sharp — go lower' : 'You are flat — go higher';
+}
+
+// =====================================================================
+// Song loading and note map
+// =====================================================================
+let songBuffer = null, monoData = null, songKey = null, songName = '';
+let noteMap = [];
+let mapLo = 48, mapHi = 64;   // confident range, original key
+
+$('songFile').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if(!file) return;
+  const ctx = ensureAudioCtx();
+  await ctx.resume();
+  stopSongNode();
+  if(scoring) endScoredRun(false);
+  if(recording) stopRecording();
+  clearTake();
+  procCache.clear();
+  noteMap = []; userTrail = [];
+  $('transport').style.display = 'none';
+  statusEl.textContent = 'Decoding audio…';
+
+  try{
+    const ab = await file.arrayBuffer();
+    songBuffer = await new Promise((res, rej) => ctx.decodeAudioData(ab.slice(0), res, rej));
+  }catch(err){
+    songBuffer = null;
+    statusEl.textContent = 'Could not decode this file. Try a 16-bit WAV or MP3.';
+    return;
+  }
+
+  songName = file.name;
+  songKey = file.name + '|' + songBuffer.duration.toFixed(2);
+  $('songFilename').textContent = file.name;
+  songOffset = 0; loopA = loopB = null; updateLoopUI();
+  keyShift = 0; speedSetting = 1; updateKeySpeedUI();
+  currentSpec = { buffer: songBuffer, rate: 1, alpha: 1, speed: 1, shift: 0 };
+  $('totTime').textContent = fmtTime(songBuffer.duration);
+  updateScrubUI(0);
+  $('transport').style.display = 'block';
+
+  statusEl.textContent = 'Preparing audio…';
+  const mono = await toMono(songBuffer);
+  monoData = mono.getChannelData(0);
+
+  const cached = LS.get(MAP_PREFIX + songKey, null);
+  if(cached && Array.isArray(cached.noteMap)){
+    noteMap = cached.noteMap;
+    renderMap();
+    statusEl.textContent = 'Ready (note map loaded from last time) — press Play';
+  } else {
+    await buildNoteMap();
+  }
+  renderHistory();
+  $('histPanel').style.display = 'block';
+});
+
+async function toMono(buffer){
+  const len = Math.ceil(buffer.duration * MONO_SR);
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const off = new OAC(1, len, MONO_SR);
+  const src = off.createBufferSource();
+  src.buffer = buffer; src.connect(off.destination); src.start();
+  return await off.startRendering();
+}
+
+async function buildNoteMap(){
+  $('mapPanel').style.display = 'block';
+  $('mapList').textContent = '';
+  $('mapLegend').textContent = '';
+  const sub = $('mapSub');
+  sub.textContent = 'Analysing the vocal line… ';
+  const prog = document.createElement('span'); prog.className = 'map-progress'; prog.textContent = '0%';
+  sub.appendChild(prog);
+  statusEl.textContent = 'Building the note map…';
+  const raw = await analyzeFrames(monoData, MONO_SR, p => { prog.textContent = Math.round(p * 100) + '%'; });
+  noteMap = buildSegments(raw);
+  LS.set(MAP_PREFIX + songKey, { noteMap });
+  renderMap();
+  statusEl.textContent = noteMap.length ? 'Note map ready — press Play' : 'Ready — press Play';
+}
+
+function renderMap(){
+  $('mapPanel').style.display = 'block';
+  const list = $('mapList'), sub = $('mapSub'), legend = $('mapLegend');
+  list.textContent = '';
+  document.querySelectorAll('.in-song').forEach(el => el.classList.remove('in-song'));
+
+  if(!noteMap.length){
+    sub.textContent = 'No clear sustained pitches found. This works best on a vocals-only stem.';
+    $('rangeSummary').style.display = 'none';
+    legend.textContent = '';
+    computeView(); updateSuggestion();
+    return;
+  }
+
+  sub.textContent = 'Tap a row to hear the note, "Go" to jump there.' + (keyShift ? ' Shown in ' + keyShort(keyShift) + '.' : '');
+  const confident = noteMap.filter(s => !s.uncertain);
+  const notes = (confident.length >= 5 ? confident : noteMap).map(s => s.note);
+  mapLo = Math.min(...notes); mapHi = Math.max(...notes);
+  $('rangeSummary').style.display = 'flex';
+  $('rangeLow').textContent = midiLabel(mapLo + keyShift);
+  $('rangeHigh').textContent = midiLabel(mapHi + keyShift);
+  const span = mapHi - mapLo;
+  $('rangeSpan').textContent = Math.floor(span / 12) + 'oct ' + (span % 12) + 'st';
+  new Set(notes).forEach(n => { if(keyEls[n + keyShift]) keyEls[n + keyShift].classList.add('in-song'); });
+
+  const maxDur = Math.max(...noteMap.map(s => s.end - s.start));
+  noteMap.forEach((s, i) => {
+    const row = document.createElement('div');
+    row.className = 'map-row' + (s.uncertain ? ' uncertain' : '');
+    row.dataset.index = i;
+    const t = document.createElement('span'); t.className = 'map-time'; t.textContent = fmtTime(s.start);
+    const n = document.createElement('span'); n.className = 'map-note'; n.textContent = midiLabel(s.note + keyShift);
+    if(s.uncertain){ const q = document.createElement('span'); q.className = 'q-tag'; q.textContent = '?'; n.append(' ', q); }
+    const tr = document.createElement('span'); tr.className = 'map-bar-track';
+    const bar = document.createElement('span'); bar.className = 'map-bar';
+    bar.style.width = Math.max(6, (s.end - s.start) / maxDur * 100) + '%'; tr.appendChild(bar);
+    const go = document.createElement('button'); go.className = 'jump-btn'; go.textContent = 'Go';
+    go.addEventListener('click', ev => { ev.stopPropagation(); seekTo(Math.max(0, s.start - 0.3)); });
+    row.addEventListener('click', () => selectNote(s.note + keyShift, { play: true }));
+    row.append(t, n, tr, go);
+    list.appendChild(row);
+  });
+
+  const unc = noteMap.length - confident.length;
+  legend.textContent = unc > 0
+    ? unc + ' of ' + noteMap.length + ' notes marked "?" sounded like more than one voice (harmonies, doubles or bleed). They are not scored or counted in the range.'
+    : 'All notes read as a single clear voice.';
+  computeView();
+  updateSuggestion();
+}
+
+// binary search: segment covering time t (original seconds)
+function noteAt(t){
+  let lo = 0, hi = noteMap.length - 1, ans = -1;
+  while(lo <= hi){ const mid = (lo + hi) >> 1; if(noteMap[mid].start <= t){ ans = mid; lo = mid + 1; } else hi = mid - 1; }
+  return (ans >= 0 && t <= noteMap[ans].end + 0.08) ? noteMap[ans] : null;
+}
+function indexAt(t){
+  let lo = 0, hi = noteMap.length - 1, ans = -1;
+  while(lo <= hi){ const mid = (lo + hi) >> 1; if(noteMap[mid].start <= t){ ans = mid; lo = mid + 1; } else hi = mid - 1; }
+  return ans;
+}
+
+// =====================================================================
+// Playback engine: key shift + speed via WSOLA, times kept in original seconds
+// =====================================================================
+let keyShift = 0, speedSetting = 1;
+let currentSpec = null;           // { buffer, rate, alpha, speed, shift }
+const procCache = new Map();
+let procToken = 0, processing = false;
+let songSource = null, songAnalyser = null, songGain = null;
+let songPlaying = false, songStartCtx = 0, songOffset = 0;
+let loopA = null, loopB = null;
+
+function setProcessing(on, text){
+  processing = on;
+  $('procStatus').textContent = text || '';
+  ['songPlayBtn','scoreBtn','recBtn','compareBtn'].forEach(id => { $(id).disabled = on; });
+}
+
+async function getSpec(shift, speed, token){
+  if(shift === 0 && speed === 1) return { buffer: songBuffer, rate: 1, alpha: 1, speed: 1, shift: 0 };
+  const key = shift + '|' + speed;
+  if(procCache.has(key)) return procCache.get(key);
+  const p = Math.pow(2, shift / 12), alpha = p / speed;
+  const label = 'Preparing ' + keyShort(shift) + ' at ' + Math.round(speed * 100) + '%… ';
+  setProcessing(true, label + '0%');
+  const data = await wsolaStretch(monoData, alpha,
+    f => { if(token === procToken) $('procStatus').textContent = label + Math.round(f * 100) + '%'; },
+    () => token !== procToken);
+  if(!data) return null;
+  const buf = ensureAudioCtx().createBuffer(1, data.length, MONO_SR);
+  buf.getChannelData(0).set(data);
+  const spec = { buffer: buf, rate: p, alpha, speed, shift };
+  procCache.set(key, spec);
+  while(procCache.size > 3) procCache.delete(procCache.keys().next().value);
+  return spec;
+}
+
+let applyTimer = null;
+function scheduleApply(){
+  clearTimeout(applyTimer);
+  applyTimer = setTimeout(applySettings, 300);
+}
+async function applySettings(){
+  if(!songBuffer || !monoData) return;
+  const token = ++procToken;
+  const wasPlaying = songPlaying && !comparing;
+  const t = currentSongTime();
+  if(songPlaying){ stopSongNode(); songOffset = t; }
+  if(scoring) endScoredRun(true);
+  if(recording) stopRecording();
+  const spec = await getSpec(keyShift, speedSetting, token);
+  if(token !== procToken) return;
+  setProcessing(false, '');
+  if(!spec) return;
+  currentSpec = spec;
+  if(wasPlaying) startSongAt(t);
+}
+
+function stopSongNode(){
+  if(songSource){
+    songSource.onended = null;
+    try{ songSource.stop(); }catch(e){}
+    songSource.disconnect(); songSource = null;
+  }
+  if(takeSource){
+    takeSource.onended = null;
+    try{ takeSource.stop(); }catch(e){}
+    takeSource.disconnect(); takeSource = null;
+  }
+  comparing = false;
+  songPlaying = false;
+  $('songPlayBtn').textContent = 'Play';
+  $('compareBtn').textContent = 'Play take vs song';
+  clearLiveKeys();
+}
+
+function startSongAt(t){
+  if(!currentSpec || processing) return;
+  const ctx = ensureAudioCtx();
+  const keepComparing = comparing;
+  stopSongNode();
+  comparing = keepComparing;
+  t = clamp(t, 0, Math.max(0, songBuffer.duration - 0.05));
+
+  const spec = currentSpec;
+  songSource = ctx.createBufferSource();
+  songSource.buffer = spec.buffer;
+  songSource.playbackRate.value = spec.rate;
+  songAnalyser = ctx.createAnalyser(); songAnalyser.fftSize = 2048;
+  songGain = ctx.createGain();
+  songSource.connect(songAnalyser);
+  songSource.connect(songGain); songGain.connect(ctx.destination);
+
+  const startAt = ctx.currentTime + 0.03;
+  const bufOffset = Math.min(spec.buffer.duration - 0.01, t * spec.alpha);
+  songSource.onended = () => {
+    if(!songPlaying) return;
+    const endedNaturally = !comparing;
+    songOffset = 0;
+    stopSongNode();
+    if(endedNaturally){ if(recording) stopRecording(); if(scoring) endScoredRun(true); }
+  };
+  songSource.start(startAt, bufOffset);
+
+  if(comparing && take){
+    takeSource = ctx.createBufferSource();
+    takeSource.buffer = take.buffer;
+    takeGain = ctx.createGain();
+    takeSource.connect(takeGain); takeGain.connect(ctx.destination);
+    takeSource.onended = () => { if(comparing){ songOffset = currentSongTime(); stopSongNode(); } };
+    takeSource.start(startAt, Math.min(take.latency, take.buffer.duration - 0.01));
+    applyBalance();
+    $('compareBtn').textContent = 'Stop';
+  } else {
+    songGain.gain.value = 1;
+  }
+
+  songOffset = t;
+  songStartCtx = startAt;
+  songPlaying = true;
+  $('songPlayBtn').textContent = 'Pause';
+}
+
+function currentSongTime(){
+  if(!songBuffer) return 0;
+  if(!songPlaying || !audioCtx) return songOffset;
+  return songOffset + Math.max(0, audioCtx.currentTime - songStartCtx) * currentSpec.speed;
+}
+
+function seekTo(t){
+  if(!songBuffer) return;
+  t = clamp(t, 0, songBuffer.duration - 0.05);
+  userTrail = [];
+  if(recording) stopRecording();
+  if(songPlaying && !comparing) startSongAt(t);
+  else { if(songPlaying) stopSongNode(); songOffset = t; updateScrubUI(t); }
+}
+
+$('songPlayBtn').addEventListener('click', async () => {
+  if(!songBuffer) return;
+  await ensureAudioCtx().resume();
+  if(songPlaying){
+    songOffset = currentSongTime();
+    stopSongNode();
+    if(recording) stopRecording();
+    if(scoring) endScoredRun(true);
+  } else {
+    startSongAt(songOffset);
+    statusEl.textContent = 'Playing — press Start listening to sing along';
+  }
+});
+$('back5').addEventListener('click', () => seekTo(currentSongTime() - 5));
+$('fwd5').addEventListener('click', () => seekTo(currentSongTime() + 5));
+
+const scrubber = $('scrubber');
+let scrubbing = false;
+scrubber.addEventListener('input', () => {
+  scrubbing = true;
+  if(songBuffer) $('curTime').textContent = fmtTime(scrubber.value / 1000 * songBuffer.duration);
+});
+scrubber.addEventListener('change', () => {
+  if(songBuffer) seekTo(scrubber.value / 1000 * songBuffer.duration);
+  scrubbing = false;
+});
+function updateScrubUI(t){
+  if(!songBuffer || scrubbing) return;
+  $('curTime').textContent = fmtTime(t);
+  scrubber.value = Math.round(t / songBuffer.duration * 1000);
+}
+
+$('setLoopA').addEventListener('click', () => { loopA = currentSongTime(); if(loopB !== null && loopB <= loopA) loopB = null; updateLoopUI(); });
+$('setLoopB').addEventListener('click', () => { const t = currentSongTime(); if(loopA === null) loopA = 0; if(t > loopA) loopB = t; updateLoopUI(); });
+$('clearLoop').addEventListener('click', () => { loopA = loopB = null; updateLoopUI(); });
+function updateLoopUI(){
+  const row = $('loopRow');
+  if(loopA === null){ row.style.display = 'none'; return; }
+  row.style.display = 'flex';
+  $('loopBadge').textContent = fmtTime(loopA) + ' — ' + (loopB !== null ? fmtTime(loopB) : '(set B)');
+}
+
+// ---- key / speed / latency controls ----
+function updateKeySpeedUI(){
+  $('keyVal').textContent = keyLabel(keyShift);
+  document.querySelectorAll('#speedSeg button').forEach(b => b.classList.toggle('active', parseFloat(b.dataset.speed) === speedSetting));
+}
+function changeKey(s){
+  keyShift = clamp(s, -7, 7);
+  updateKeySpeedUI();
+  if(noteMap.length) renderMap();
+  scheduleApply();
+}
+$('keyDown').addEventListener('click', () => changeKey(keyShift - 1));
+$('keyUp').addEventListener('click', () => changeKey(keyShift + 1));
+document.querySelectorAll('#speedSeg button').forEach(b => b.addEventListener('click', () => {
+  speedSetting = parseFloat(b.dataset.speed);
+  updateKeySpeedUI();
+  scheduleApply();
+}));
+
+let latencyMs = 120;
+$('latencySlider').addEventListener('input', e => { latencyMs = parseInt(e.target.value, 10); $('latencyVal').textContent = latencyMs + ' ms'; });
+function latencySongSec(){ return latencyMs / 1000 * (currentSpec ? currentSpec.speed : 1); }
+
+let suggestedShift = 0;
+function updateSuggestion(){
+  const box = $('keySuggest');
+  const r = LS.get(RANGE_KEY, null);
+  if(!r || !noteMap.length){ box.style.display = 'none'; return; }
+  const s = suggestShift(r.low, r.high, mapLo, mapHi);
+  suggestedShift = s.shift;
+  box.style.display = 'flex';
+  const txt = $('keySuggestText');
+  const apply = $('keySuggestApply');
+  if(s.shift === 0){
+    txt.textContent = s.penalty === 0 ? 'Fits your range in the original key.' : 'Original key is your closest fit, but it still stretches your range.';
+    apply.style.display = 'none';
+  } else {
+    txt.textContent = 'Best key for your range (' + midiLabel(r.low) + '–' + midiLabel(r.high) + '): ';
+    const strong = document.createElement('strong'); strong.textContent = (s.shift > 0 ? '+' : '−') + Math.abs(s.shift);
+    txt.appendChild(strong);
+    if(s.penalty > 0) txt.append(' (still a stretch)');
+    apply.style.display = keyShift === s.shift ? 'none' : 'inline-block';
+  }
+}
+$('keySuggestApply').addEventListener('click', () => changeKey(suggestedShift));
+
+// =====================================================================
+// Pitch trail
+// =====================================================================
+const trailCanvas = $('trail');
+const tctx = trailCanvas.getContext('2d');
+const TRAIL_PAST = 2.5, TRAIL_FUTURE = 5.5;
+let trailW = 0, trailH = 0, trailDpr = 1;
+let viewLo = 43, viewHi = 64;
+let userTrail = [];   // { t: original seconds (latency-aligned), midi }
+const COLORS = {};
+function readColors(){
+  const cs = getComputedStyle(document.documentElement);
+  ['panel-2','line','cyan','green','red','amber','text','text-dim','blue','blue-dim'].forEach(k => { COLORS[k] = cs.getPropertyValue('--' + k).trim(); });
+}
+function sizeTrail(){
+  const r = trailCanvas.getBoundingClientRect();
+  if(!r.width) return;
+  trailDpr = window.devicePixelRatio || 1;
+  trailW = r.width; trailH = r.height;
+  trailCanvas.width = Math.round(trailW * trailDpr);
+  trailCanvas.height = Math.round(trailH * trailDpr);
+}
+window.addEventListener('resize', () => { sizeTrail(); drawHistChart(); });
+
+function computeView(){
+  if(noteMap.length){ viewLo = mapLo + keyShift - 3; viewHi = mapHi + keyShift + 3; }
+  else { viewLo = 43; viewHi = 64; }
+  while(viewHi - viewLo < 14){ viewLo--; viewHi++; }
+}
+
+function roundRect(ctx, x, y, w, h, r){
+  r = Math.min(r, h / 2, w / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+}
+
+function trailColorFor(t, midi){
+  const seg = noteAt(t);
+  if(!seg || seg.uncertain) return COLORS['text-dim'];
+  const diff = Math.abs(midi - (seg.note + keyShift));
+  return diff <= 1 ? COLORS.green : COLORS.red;
+}
+
+function drawTrail(now){
+  if(!trailW) sizeTrail();
+  if(!trailW) return;
+  const c = tctx;
+  c.setTransform(trailDpr, 0, 0, trailDpr, 0, 0);
+  c.clearRect(0, 0, trailW, trailH);
+  const LABEL = 32, plotW = trailW - LABEL;
+  const t0 = now - TRAIL_PAST, t1 = now + TRAIL_FUTURE;
+  const X = t => LABEL + (t - t0) / (t1 - t0) * plotW;
+  const rows = viewHi - viewLo + 1, rowH = trailH / rows;
+  const Y = m => trailH - (m - viewLo + 0.5) * rowH;
+
+  c.font = '10px ' + getComputedStyle(document.body).fontFamily;
+  c.textBaseline = 'middle';
+  for(let m = viewLo; m <= viewHi; m++){
+    const name = NOTE_NAMES[((m % 12) + 12) % 12];
+    const sharp = name.length > 1;
+    const yy = trailH - (m - viewLo + 1) * rowH;
+    c.fillStyle = sharp ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.015)';
+    c.fillRect(LABEL, yy, plotW, rowH);
+    if(name === 'C'){ c.fillStyle = 'rgba(255,255,255,0.08)'; c.fillRect(LABEL, yy + rowH - 1, plotW, 1); }
+    if(!sharp && (rowH >= 11 || name === 'C')){
+      c.fillStyle = name === 'C' ? COLORS.text : COLORS['text-dim'];
+      c.fillText(midiLabel(m), 4, yy + rowH / 2);
+    }
+  }
+
+  // singer's melody
+  if(noteMap.length){
+    let i = Math.max(0, indexAt(t0));
+    for(; i < noteMap.length && noteMap[i].start <= t1; i++){
+      const s = noteMap[i];
+      if(s.end < t0) continue;
+      const m = s.note + keyShift;
+      if(m < viewLo || m > viewHi) continue;
+      const xs = Math.max(LABEL, X(s.start)), xe = Math.min(trailW, X(s.end + 0.05));
+      if(xe <= xs) continue;
+      const active = now >= s.start && now <= s.end + 0.08;
+      roundRect(c, xs, Y(m) - rowH * 0.36, xe - xs, rowH * 0.72, 4);
+      if(s.uncertain){
+        c.fillStyle = 'rgba(140,154,181,0.18)'; c.fill();
+        c.setLineDash([3, 3]); c.strokeStyle = COLORS['text-dim']; c.lineWidth = 1; c.stroke(); c.setLineDash([]);
+      } else {
+        c.fillStyle = active ? COLORS.cyan : 'rgba(91,200,245,0.45)'; c.fill();
+      }
+    }
+  }
+
+  const drawLine = (pts, colorFn, width, dash) => {
+    c.lineWidth = width; c.lineCap = 'round'; c.setLineDash(dash || []);
+    for(let i = 1; i < pts.length; i++){
+      const a = pts[i - 1], b = pts[i];
+      if(b.t < t0 || a.t > t1) continue;
+      if(b.t - a.t > 0.2 || Math.abs(b.midi - a.midi) > 1.5) continue;
+      c.strokeStyle = colorFn(b);
+      c.beginPath();
+      c.moveTo(X(a.t), clamp(Y(a.midi), 2, trailH - 2));
+      c.lineTo(X(b.t), clamp(Y(b.midi), 2, trailH - 2));
+      c.stroke();
+    }
+    c.setLineDash([]);
+  };
+
+  if(take && take.trace.length) drawLine(take.trace, () => COLORS.amber, 2, [5, 4]);
+  if(userTrail.length) drawLine(userTrail, p => trailColorFor(p.t, p.midi), 3);
+
+  // playhead
+  const px = X(now);
+  c.fillStyle = 'rgba(234,240,250,0.55)';
+  c.fillRect(px - 0.5, 0, 1, trailH);
+  const last = userTrail[userTrail.length - 1];
+  if(last && songPlaying && now - last.t < TRAIL_PAST && (audioCtx.currentTime - lastUserSeen) < 0.25){
+    c.fillStyle = trailColorFor(last.t, last.midi);
+    c.beginPath(); c.arc(X(last.t), clamp(Y(last.midi), 4, trailH - 4), 4.5, 0, Math.PI * 2); c.fill();
+  }
+}
+
+// upcoming notes strip
+const upcomingEl = $('upcoming');
+let lastUpKey = '';
+function updateUpcoming(t){
+  if(!noteMap.length){ if(lastUpKey !== 'none'){ upcomingEl.textContent = ''; lastUpKey = 'none'; } return; }
+  let idx = indexAt(t);
+  const curIsNow = idx >= 0 && t <= noteMap[idx].end + 0.08;
+  if(!curIsNow) idx++;
+  idx = clamp(idx, 0, noteMap.length - 1);
+  const key = idx + '|' + curIsNow + '|' + keyShift;
+  if(key === lastUpKey) return;
+  lastUpKey = key;
+  upcomingEl.textContent = '';
+  for(let k = idx; k < Math.min(idx + 4, noteMap.length); k++){
+    const chip = document.createElement('span');
+    chip.className = 'up-chip' + (k === idx ? (curIsNow ? ' now' : ' next') : '');
+    chip.textContent = midiLabel(noteMap[k].note + keyShift);
+    upcomingEl.appendChild(chip);
+  }
+}
+
+// =====================================================================
+// Scoring
+// =====================================================================
+let scoring = false, scoreData = null;
+const scoreBtn = $('scoreBtn');
+
+scoreBtn.addEventListener('click', async () => {
+  if(scoring){ endScoredRun(true); return; }
+  if(!songBuffer){ statusEl.textContent = 'Load a vocal track first'; return; }
+  if(!noteMap.length){ statusEl.textContent = 'Note map is still building — wait a moment'; return; }
+  if(!listening){ statusEl.textContent = 'Press Start listening first'; return; }
+  await ensureAudioCtx().resume();
+  scoreData = { score:0, streak:0, best:0, perfect:0, close:0, octave:0, off:0, missed:0, frames:0, byNote:{}, lastWall:-1,
+                section: (loopA !== null && loopB !== null) ? [loopA, loopB] : null };
+  scoring = true;
+  $('scoreHud').style.display = 'flex';
+  $('scorePanel').style.display = 'none';
+  scoreBtn.textContent = 'End run';
+  updateHud();
+  if(!songPlaying) startSongAt(loopA !== null && loopB !== null ? loopA : songOffset);
+  startRecording();
+  statusEl.textContent = 'Scoring — sing along';
+});
+$('closeScore').addEventListener('click', () => { $('scorePanel').style.display = 'none'; });
+
+function gradeFrame(t, userMidi){
+  if(!scoreData) return;
+  if(audioCtx.currentTime - scoreData.lastWall < 0.05) return;
+  scoreData.lastWall = audioCtx.currentTime;
+  const tl = t - latencySongSec();
+  const exp = noteAt(tl) || noteAt(tl - 0.12) || noteAt(tl + 0.12);
+  if(!exp || exp.uncertain) return;
+  const target = exp.note + keyShift;
+  scoreData.frames++;
+  const rec = scoreData.byNote[target] || (scoreData.byNote[target] = { total:0, good:0, octave:0, sharp:0, flat:0 });
+  rec.total++;
+  if(userMidi === null){ scoreData.missed++; scoreData.streak = 0; updateHud(); return; }
+  const diff = userMidi - target, ad = Math.abs(diff), mod = ad % 12;
+  const isOct = ad >= 11.5 && (mod < 0.5 || mod > 11.5);
+  if(ad <= 0.5){ scoreData.perfect++; rec.good++; scoreData.score += 100; bump(); }
+  else if(ad <= 1){ scoreData.close++; rec.good++; scoreData.score += 50; bump(); }
+  else if(isOct){ scoreData.octave++; rec.octave++; scoreData.score += 10; scoreData.streak = 0; }
+  else { scoreData.off++; if(diff > 0) rec.sharp++; else rec.flat++; scoreData.streak = 0; }
+  updateHud();
+}
+let flashT = null;
+function bump(){
+  scoreData.streak++;
+  if(scoreData.streak > scoreData.best) scoreData.best = scoreData.streak;
+  const el = $('hudScore'); el.classList.add('hit');
+  clearTimeout(flashT); flashT = setTimeout(() => el.classList.remove('hit'), 150);
+}
+function gradedCount(d){ return d.perfect + d.close + d.octave + d.off + d.missed; }
+function updateHud(){
+  const d = scoreData; if(!d) return;
+  const g = gradedCount(d);
+  $('hudScore').textContent = d.score.toLocaleString();
+  $('hudAcc').textContent = g ? Math.round((d.perfect + d.close) / g * 100) + '%' : '—';
+  $('hudStreak').textContent = d.streak;
+  $('hudBest').textContent = d.best;
+}
+
+function endScoredRun(showCard){
+  if(!scoring) return;
+  scoring = false;
+  scoreBtn.textContent = 'Start scored run';
+  if(recording) stopRecording();
+  const d = scoreData;
+  if(!d || d.frames < 10){
+    statusEl.textContent = 'Run too short to score — was the mic picking you up?';
+    return;
+  }
+  const g = gradedCount(d);
+  const acc = g ? (d.perfect + d.close) / g * 100 : 0;
+  saveRun({ ts: Date.now(), score: d.score, acc: Math.round(acc), octave: Math.round(d.octave / g * 100),
+            shift: currentSpec.shift, speed: currentSpec.speed, section: d.section, best: d.best });
+  renderHistory();
+  if(showCard !== false) renderScorecard(d, acc);
+  statusEl.textContent = 'Run complete — ' + Math.round(acc) + '% accuracy';
+}
+
+function renderScorecard(d, acc){
+  const g = gradedCount(d);
+  const grade = acc >= 90 ? 'Nailed it' : acc >= 75 ? 'Gig ready' : acc >= 60 ? 'Nearly there' : acc >= 40 ? 'Getting it' : 'Early days';
+  $('finalGrade').textContent = grade;
+  const fs = $('finalScore');
+  fs.textContent = d.score.toLocaleString() + ' pts';
+  const sub = document.createElement('span');
+  sub.style.cssText = 'display:block;color:var(--text-dim)';
+  sub.textContent = Math.round(acc) + '% accuracy · best streak ' + d.best + ' · ' + keyShort(currentSpec.shift) + ' · ' + Math.round(currentSpec.speed * 100) + '%';
+  fs.appendChild(sub);
+
+  const bd = $('breakdown'); bd.textContent = '';
+  [['On the note', d.perfect, 'var(--green)'], ['Very close', d.close, '#8fd4ad'], ['Octave off', d.octave, 'var(--cyan)'],
+   ['Wrong pitch', d.off, 'var(--red)'], ['No sound', d.missed, '#4a5568']].forEach(([label, n, color]) => {
+    const pct = g ? n / g * 100 : 0;
+    const row = document.createElement('div'); row.className = 'bd-row';
+    const l = document.createElement('span'); l.className = 'bd-label'; l.textContent = label;
+    const tr = document.createElement('span'); tr.className = 'bd-track';
+    const fill = document.createElement('span'); fill.className = 'bd-fill'; fill.style.width = pct + '%'; fill.style.background = color;
+    tr.appendChild(fill);
+    const p = document.createElement('span'); p.className = 'bd-pct'; p.textContent = Math.round(pct) + '%';
+    row.append(l, tr, p); bd.appendChild(row);
+  });
+
+  const weak = Object.entries(d.byNote).map(([n, r]) => ({ note: +n, ...r, rate: r.good / r.total }))
+    .filter(r => r.total >= 6).sort((a, b) => a.rate - b.rate).slice(0, 6);
+  const ws = $('weakSpots'); ws.textContent = '';
+  const note = txt => { const div = document.createElement('div'); div.className = 'result-note'; div.textContent = txt; ws.appendChild(div); };
+  if(!weak.length) note('Not enough sustained notes to break down. Try a longer section.');
+  else if(weak[0].rate > 0.85) note('No consistent problem notes — solid across the range this run.');
+  else weak.forEach(r => {
+    const issue = r.octave > r.sharp + r.flat ? 'octave jumps' : r.sharp > r.flat * 1.5 ? 'going sharp' : r.flat > r.sharp * 1.5 ? 'going flat' : 'unstable pitch';
+    const pct = Math.round(r.rate * 100);
+    const row = document.createElement('div'); row.className = 'match-row'; row.style.cursor = 'pointer';
+    const nm = document.createElement('span'); nm.className = 'match-name'; nm.textContent = midiLabel(r.note);
+    const sb = document.createElement('span'); sb.className = 'sub'; sb.textContent = issue + ' · ' + r.total + ' samples'; nm.appendChild(sb);
+    const fit = document.createElement('span'); fit.className = 'fit ' + (pct >= 70 ? 'fit-stretch' : 'fit-hard'); fit.textContent = pct + '% hit';
+    row.append(nm, fit);
+    row.addEventListener('click', () => playTone(r.note));
+    ws.appendChild(row);
+  });
+  $('scorePanel').style.display = 'block';
+}
+
+// =====================================================================
+// Recording a take, comparing, downloading
+// =====================================================================
+let mediaRec = null, recChunks = [], recording = false, recMeta = null;
+let take = null, takeSource = null, takeGain = null, comparing = false;
+
+function pickMime(){
+  for(const m of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']){
+    try{ if(MediaRecorder.isTypeSupported(m)) return m; }catch(e){}
+  }
+  return '';
+}
+function startRecording(){
+  if(recording || !micStream || typeof MediaRecorder === 'undefined') return false;
+  const mime = pickMime();
+  try{ mediaRec = mime ? new MediaRecorder(micStream, { mimeType: mime }) : new MediaRecorder(micStream); }
+  catch(e){ return false; }
+  recChunks = [];
+  recMeta = { startOrig: currentSongTime(), shift: currentSpec.shift, speed: currentSpec.speed,
+              latency: latencyMs / 1000, mime: mediaRec.mimeType || mime || 'audio/webm' };
+  mediaRec.ondataavailable = e => { if(e.data && e.data.size) recChunks.push(e.data); };
+  mediaRec.onstop = finishTake;
+  mediaRec.start(250);
+  recording = true;
+  updateRecUI();
+  return true;
+}
+function stopRecording(){
+  if(!recording) return;
+  recording = false;
+  try{ mediaRec.stop(); }catch(e){}
+  updateRecUI();
+}
+function updateRecUI(){
+  const b = $('recBtn');
+  b.textContent = recording ? 'Stop recording' : 'Record take';
+  b.classList.toggle('on', recording);
+  $('hudRec').style.display = recording ? 'inline-block' : 'none';
+}
+$('recBtn').addEventListener('click', async () => {
+  if(recording){ stopRecording(); return; }
+  if(!songBuffer){ statusEl.textContent = 'Load a vocal track first'; return; }
+  if(!listening){ statusEl.textContent = 'Press Start listening first'; return; }
+  if(typeof MediaRecorder === 'undefined'){ statusEl.textContent = 'This browser cannot record audio'; return; }
+  await ensureAudioCtx().resume();
+  if(!songPlaying) startSongAt(songOffset);
+  if(startRecording()) statusEl.textContent = 'Recording — sing along';
+});
+
+async function finishTake(){
+  const meta = recMeta;
+  if(!meta || !recChunks.length) return;
+  const blob = new Blob(recChunks, { type: meta.mime });
+  statusEl.textContent = 'Saving your take…';
+  let buffer;
+  try{
+    const ab = await blob.arrayBuffer();
+    buffer = await new Promise((res, rej) => ensureAudioCtx().decodeAudioData(ab, res, rej));
+  }catch(e){
+    statusEl.textContent = 'Take recorded but could not be decoded for playback in this browser';
+    return;
+  }
+  if(buffer.duration < 1.5){ statusEl.textContent = 'Take too short to keep'; return; }
+  const mono = await toMono(buffer);
+  const frames = medianSmooth(await analyzeFrames(mono.getChannelData(0), MONO_SR, null), 3);
+  const trace = frames.filter(f => f.midi !== null && f.clarity >= 0.65)
+    .map(f => ({ t: meta.startOrig + (f.t - meta.latency) * meta.speed, midi: f.midi }));
+  clearTake();
+  take = { ...meta, blob, buffer, trace, url: URL.createObjectURL(blob) };
+  $('takeRow').style.display = 'block';
+  $('takeInfo').textContent = 'Last take: ' + fmtTime(meta.startOrig) + ' – ' + fmtTime(meta.startOrig + buffer.duration * meta.speed) +
+    ' · ' + keyShort(meta.shift) + ' · ' + Math.round(meta.speed * 100) + '% speed';
+  statusEl.textContent = 'Take saved — it is drawn in amber on the trail';
+}
+function clearTake(){
+  if(take && take.url) URL.revokeObjectURL(take.url);
+  take = null;
+  $('takeRow').style.display = 'none';
+}
+
+$('compareBtn').addEventListener('click', async () => {
+  if(!take) return;
+  if(comparing){ songOffset = currentSongTime(); stopSongNode(); return; }
+  await ensureAudioCtx().resume();
+  if(scoring) endScoredRun(true);
+  if(recording) stopRecording();
+  if(currentSpec.shift !== take.shift || currentSpec.speed !== take.speed){
+    keyShift = take.shift; speedSetting = take.speed;
+    updateKeySpeedUI(); renderMap();
+    clearTimeout(applyTimer);
+    await applySettings();
+    if(currentSpec.shift !== take.shift || currentSpec.speed !== take.speed) return;
+  }
+  userTrail = [];
+  comparing = true;
+  startSongAt(take.startOrig);
+  statusEl.textContent = 'Playing your take against the song';
+});
+function applyBalance(){
+  const b = $('balance').value / 100;
+  if(songGain) songGain.gain.value = Math.cos(b * Math.PI / 2);
+  if(takeGain) takeGain.gain.value = Math.sin(b * Math.PI / 2) * 1.4;
+}
+$('balance').addEventListener('input', () => { if(comparing) applyBalance(); });
+
+$('downloadTake').addEventListener('click', () => {
+  if(!take) return;
+  const ext = take.mime.includes('mp4') ? 'm4a' : take.mime.includes('ogg') ? 'ogg' : 'webm';
+  const base = songName.replace(/\.[^.]+$/, '').replace(/[^\w\- ]+/g, '').trim() || 'song';
+  const a = document.createElement('a');
+  a.href = take.url;
+  a.download = 'take - ' + base + '.' + ext;
+  document.body.appendChild(a); a.click(); a.remove();
+});
+
+// =====================================================================
+// Progress history
+// =====================================================================
+function saveRun(entry){
+  if(!songKey) return;
+  const all = LS.get(HIST_KEY, {});
+  const rec = all[songKey] || { name: songName, runs: [] };
+  rec.name = songName;
+  rec.runs.push(entry);
+  rec.runs = rec.runs.slice(-100);
+  all[songKey] = rec;
+  LS.set(HIST_KEY, all);
+}
+function songRuns(){
+  const all = LS.get(HIST_KEY, {});
+  return (songKey && all[songKey]) ? all[songKey].runs : [];
+}
+$('clearHist').addEventListener('click', () => {
+  const all = LS.get(HIST_KEY, {});
+  delete all[songKey];
+  LS.set(HIST_KEY, all);
+  renderHistory();
+});
+
+function renderHistory(){
+  const runs = songRuns();
+  const stats = $('histStats'), list = $('histList');
+  stats.textContent = ''; list.textContent = '';
+  const stat = (label, value) => {
+    const d = document.createElement('div'); d.className = 'stat';
+    const l = document.createElement('span'); l.className = 'label'; l.textContent = label;
+    const v = document.createElement('span'); v.className = 'value'; v.textContent = value;
+    d.append(l, v); stats.appendChild(d);
+  };
+  if(!runs.length){
+    const e = document.createElement('div'); e.className = 'empty';
+    e.textContent = 'No scored runs for this song yet. Finish a scored run and it appears here.';
+    list.appendChild(e);
+    drawHistChart();
+    return;
+  }
+  const accs = runs.map(r => r.acc);
+  stat('Runs', runs.length);
+  stat('Best', Math.max(...accs) + '%');
+  stat('Last', accs[accs.length - 1] + '%');
+  if(runs.length >= 4){
+    const n = Math.min(3, Math.floor(runs.length / 2));
+    const recent = accs.slice(-n), prior = accs.slice(-2 * n, -n);
+    const delta = Math.round(recent.reduce((a, b) => a + b, 0) / n - prior.reduce((a, b) => a + b, 0) / n);
+    stat('Trend', (delta > 0 ? '▲ +' : delta < 0 ? '▼ ' : '± ') + delta + ' pts');
+  }
+  runs.slice(-12).reverse().forEach(r => {
+    const row = document.createElement('div'); row.className = 'hist-row';
+    const when = document.createElement('span'); when.className = 'hist-when';
+    const dt = new Date(r.ts);
+    when.textContent = dt.toLocaleDateString(undefined, { day:'numeric', month:'short' }) + ' ' + dt.toLocaleTimeString(undefined, { hour:'2-digit', minute:'2-digit' });
+    const sub = document.createElement('span'); sub.className = 'sub';
+    sub.textContent = (r.section ? fmtTime(r.section[0]) + '–' + fmtTime(r.section[1]) : 'whole song') + ' · ' + keyShort(r.shift) + ' · ' + Math.round(r.speed * 100) + '%';
+    when.appendChild(sub);
+    const acc = document.createElement('span'); acc.className = 'hist-acc'; acc.textContent = r.acc + '%';
+    acc.style.color = r.acc >= 85 ? 'var(--green)' : r.acc >= 70 ? 'var(--cyan)' : 'var(--text)';
+    const sc = document.createElement('span'); sc.className = 'hist-score'; sc.textContent = r.score.toLocaleString();
+    row.append(when, acc, sc); list.appendChild(row);
+  });
+  drawHistChart();
+}
+
+function drawHistChart(){
+  const cv = $('histChart');
+  const r = cv.getBoundingClientRect();
+  if(!r.width) return;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  const c = cv.getContext('2d');
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const W = r.width, H = r.height, padL = 30, padR = 10, padT = 10, padB = 10;
+  c.clearRect(0, 0, W, H);
+  const Y = v => padT + (1 - v / 100) * (H - padT - padB);
+  c.font = '10px ' + getComputedStyle(document.body).fontFamily;
+  c.textBaseline = 'middle';
+  [85, 70].forEach(v => {
+    c.fillStyle = 'rgba(255,255,255,0.08)'; c.fillRect(padL, Y(v), W - padL - padR, 1);
+    c.fillStyle = COLORS['text-dim']; c.fillText(v + '%', 4, Y(v));
+  });
+  const runs = songRuns().slice(-30);
+  if(!runs.length) return;
+  const X = i => runs.length === 1 ? (padL + W - padR) / 2 : padL + i / (runs.length - 1) * (W - padL - padR);
+  c.strokeStyle = COLORS.blue; c.lineWidth = 2; c.beginPath();
+  runs.forEach((run, i) => { if(i) c.lineTo(X(i), Y(run.acc)); else c.moveTo(X(i), Y(run.acc)); });
+  c.stroke();
+  runs.forEach((run, i) => {
+    c.fillStyle = run.acc >= 85 ? COLORS.green : run.acc >= 70 ? COLORS.cyan : COLORS.text;
+    c.beginPath(); c.arc(X(i), Y(run.acc), 3.5, 0, Math.PI * 2); c.fill();
+  });
+}
+
+// collapsible panels
+document.querySelectorAll('[data-collapse]').forEach(h => h.addEventListener('click', () => {
+  const p = $(h.dataset.collapse);
+  p.classList.toggle('open');
+  h.querySelector('.chev').textContent = p.classList.contains('open') ? 'Hide' : 'Show';
+  if(p.id === 'histPanel') drawHistChart();
+}));
+
+// =====================================================================
+// Range test
+// =====================================================================
+// Approximate comfortable ranges of the recorded vocal lines, not the singers' limits.
+const SONG_DATA = [
+  { title:'Under Cover of Darkness', artist:'The Strokes', low:45, high:64 },
+  { title:'You Only Live Once', artist:'The Strokes', low:47, high:64 },
+  { title:'Selfless', artist:'The Strokes', low:45, high:66 },
+  { title:'Last Nite', artist:'The Strokes', low:45, high:61 },
+  { title:'When The Sun Goes Down', artist:'Arctic Monkeys', low:45, high:64 },
+  { title:'Do I Wanna Know?', artist:'Arctic Monkeys', low:40, high:59 },
+  { title:'505', artist:'Arctic Monkeys', low:43, high:64 },
+  { title:'Cocoon', artist:'Catfish and the Bottlemen', low:47, high:66 },
+  { title:'Kathleen', artist:'Catfish and the Bottlemen', low:47, high:67 },
+  { title:'Like a Stone', artist:'Audioslave', low:45, high:72 },
+  { title:'Black Hole Sun', artist:'Soundgarden', low:43, high:69 },
+  { title:'Mr. Brightside', artist:'The Killers', low:48, high:69 },
+  { title:'Somebody Told Me', artist:'The Killers', low:47, high:67 },
+  { title:'Seven Nation Army', artist:'The White Stripes', low:45, high:64 },
+  { title:'Take Me Out', artist:'Franz Ferdinand', low:47, high:67 },
+  { title:'Are You Gonna Be My Girl', artist:'Jet', low:48, high:69 },
+  { title:'Everlong', artist:'Foo Fighters', low:47, high:69 },
+  { title:'The Pretender', artist:'Foo Fighters', low:47, high:71 },
+  { title:'Come As You Are', artist:'Nirvana', low:40, high:59 },
+  { title:'Zombie', artist:'The Cranberries', low:52, high:72 },
+  { title:'Wonderwall', artist:'Oasis', low:45, high:64 },
+  { title:'Don\u2019t Look Back in Anger', artist:'Oasis', low:47, high:67 },
+  { title:'Creep', artist:'Radiohead', low:47, high:71 },
+  { title:'Sex on Fire', artist:'Kings of Leon', low:48, high:69 },
+  { title:'Use Somebody', artist:'Kings of Leon', low:48, high:71 },
+  { title:'Rebel Rebel', artist:'David Bowie', low:45, high:64 },
+  { title:'Should I Stay or Should I Go', artist:'The Clash', low:47, high:66 },
+  { title:'Basket Case', artist:'Green Day', low:47, high:67 },
+  { title:'In Bloom', artist:'Nirvana', low:43, high:62 },
+  { title:'Chelsea Dagger', artist:'The Fratellis', low:48, high:67 }
+];
+const ARTIST_DATA = [
+  { name:'Julian Casablancas', band:'The Strokes', low:43, high:67 },
+  { name:'Alex Turner', band:'Arctic Monkeys', low:40, high:66 },
+  { name:'Van McCann', band:'Catfish and the Bottlemen', low:45, high:69 },
+  { name:'Chris Cornell', band:'Soundgarden / Audioslave', low:43, high:81 },
+  { name:'Brandon Flowers', band:'The Killers', low:47, high:72 },
+  { name:'Liam Gallagher', band:'Oasis', low:45, high:67 },
+  { name:'Thom Yorke', band:'Radiohead', low:45, high:76 },
+  { name:'Dave Grohl', band:'Foo Fighters', low:45, high:72 },
+  { name:'Kurt Cobain', band:'Nirvana', low:38, high:69 },
+  { name:'Caleb Followill', band:'Kings of Leon', low:45, high:71 },
+  { name:'Jack White', band:'The White Stripes', low:45, high:76 },
+  { name:'Alex Kapranos', band:'Franz Ferdinand', low:45, high:67 },
+  { name:'Matt Bellamy', band:'Muse', low:47, high:79 },
+  { name:'Billie Joe Armstrong', band:'Green Day', low:45, high:69 },
+  { name:'Ian Curtis', band:'Joy Division', low:38, high:60 }
+];
+function classifyVoice(low){
+  if(low <= 40) return { type:'Bass', note:'Your low end is unusually strong. Most rock leads sit above your sweet spot, so transposing down often works better than reaching up.' };
+  if(low <= 45) return { type:'Baritone', note:'The most common range for rock and indie frontmen. Most of the material you cover was written by and for baritones.' };
+  if(low <= 48) return { type:'Baritone-Tenor', note:'Between baritone and tenor, a flexible place to be. Most indie rock leads land inside your range without transposing.' };
+  if(low <= 52) return { type:'Tenor', note:'Easy access to the higher rock register. Watch that low verses of baritone songs do not disappear on you.' };
+  return { type:'High Tenor', note:'Your range sits high. Baritone songs may feel muddy at the bottom, so transposing up can suit you.' };
+}
+
+let rangeStage = 0, capLow = null, capHigh = null, holdFrames = 0, holdCandidate = null;
+const HOLD_REQUIRED = 30;   // ~0.75 s at the 40 Hz detection rate
+
+$('rangeActionBtn').addEventListener('click', () => {
+  if(!listening){ statusEl.textContent = 'Press Start listening first, then run the test'; return; }
+  if(rangeStage === 0 || rangeStage === 3){
+    rangeStage = 1; capLow = capHigh = null; holdFrames = 0; holdCandidate = null;
+    $('capturedRow').style.display = 'flex'; $('holdMeter').style.display = 'block'; $('resultPanel').style.display = 'none';
+    $('capLow').textContent = '—'; $('capHigh').textContent = '—';
+    $('rangeStepTitle').textContent = 'Sing your lowest comfortable note';
+    $('rangeStepBody').textContent = 'Slide down to the lowest note you can hold steadily without the tone breaking up. Hold it for a second.';
+    $('rangeActionBtn').textContent = 'Next: high note';
+  } else if(rangeStage === 1){
+    rangeStage = 2; holdFrames = 0; holdCandidate = null;
+    $('rangeStepTitle').textContent = 'Sing your highest comfortable note';
+    $('rangeStepBody').textContent = 'Slide up to the highest note you can hold cleanly. Stop well before anything strains.';
+    $('rangeActionBtn').textContent = 'Finish test';
+  } else if(rangeStage === 2){
+    finishRangeTest();
+  }
+});
+$('rangeResetBtn').addEventListener('click', () => {
+  rangeStage = 0; capLow = capHigh = null;
+  $('capturedRow').style.display = 'none'; $('holdMeter').style.display = 'none'; $('holdFill').style.width = '0%';
+  $('resultPanel').style.display = 'none';
+  $('rangeStepTitle').textContent = 'Find your comfortable range';
+  $('rangeStepBody').textContent = 'This finds the lowest and highest notes you can sing comfortably, not the extremes you can force. Stop if anything feels tight.';
+  $('rangeActionBtn').textContent = 'Start range test';
+});
+function handleRangeCapture(midi){
+  if(rangeStage !== 1 && rangeStage !== 2) return;
+  const r = Math.round(midi);
+  if(holdCandidate === r) holdFrames++; else { holdCandidate = r; holdFrames = 1; }
+  $('holdFill').style.width = Math.min(100, holdFrames / HOLD_REQUIRED * 100) + '%';
+  if(holdFrames < HOLD_REQUIRED) return;
+  if(rangeStage === 1 && (capLow === null || r < capLow)){ capLow = r; $('capLow').textContent = midiLabel(r); }
+  if(rangeStage === 2 && (capHigh === null || r > capHigh)){ capHigh = r; $('capHigh').textContent = midiLabel(r); }
+  holdFrames = 0; $('holdFill').style.width = '0%';
+}
+function finishRangeTest(){
+  rangeStage = 3;
+  $('holdMeter').style.display = 'none';
+  $('rangeActionBtn').textContent = 'Run test again';
+  if(capLow === null || capHigh === null || capHigh <= capLow){
+    $('rangeStepTitle').textContent = 'Not enough captured';
+    $('rangeStepBody').textContent = 'Hold each note steadily for about a second so it registers, then try again.';
+    return;
+  }
+  LS.set(RANGE_KEY, { low: capLow, high: capHigh, ts: Date.now() });
+  updateSuggestion();
+  $('rangeStepTitle').textContent = 'Range saved';
+  $('rangeStepBody').textContent = 'Results below. The tool now uses this to suggest a key for each song you load.';
+  const cls = classifyVoice(capLow), span = capHigh - capLow;
+  $('resultType').textContent = cls.type;
+  const rr = $('resultRange');
+  rr.textContent = midiLabel(capLow) + ' – ' + midiLabel(capHigh);
+  const s = document.createElement('span'); s.style.cssText = 'display:block;color:var(--text-dim)';
+  s.textContent = Math.floor(span / 12) + ' oct ' + (span % 12) + ' st'; rr.appendChild(s);
+  $('resultNote').textContent = cls.note;
+  renderMatches(capLow, capHigh);
+  $('resultPanel').style.display = 'block';
+  statusEl.textContent = 'Range test complete';
+}
+function matchRow(title, sub, fitCls, fitText){
+  const row = document.createElement('div'); row.className = 'match-row';
+  const n = document.createElement('span'); n.className = 'match-name'; n.textContent = title;
+  const s = document.createElement('span'); s.className = 'sub'; s.textContent = sub; n.appendChild(s);
+  const f = document.createElement('span'); f.className = 'fit ' + fitCls; f.textContent = fitText;
+  row.append(n, f); return row;
+}
+function renderMatches(low, high){
+  const se = $('songMatches'), ae = $('artistMatches');
+  se.textContent = ''; ae.textContent = '';
+  SONG_DATA.map(s => ({ ...s, pen: Math.max(0, s.high - high) * 2 + Math.max(0, low - s.low) }))
+    .sort((a, b) => a.pen - b.pen).slice(0, 10).forEach(s => {
+      const over = s.high - high, under = low - s.low;
+      let cls = 'fit-good', txt = 'in range';
+      if(over > 0 || under > 0){
+        const sug = suggestShift(low, high, s.low, s.high).shift;
+        if(over <= 2 && under <= 2){ cls = 'fit-stretch'; txt = 'slight stretch'; }
+        else { cls = 'fit-hard'; txt = over > 2 ? '+' + over + ' st too high' : '−' + under + ' st too low'; }
+        if(sug !== 0) txt += ' · try ' + (sug > 0 ? '+' : '−') + Math.abs(sug);
+      }
+      se.appendChild(matchRow(s.title, s.artist + ' · ' + midiLabel(s.low) + '–' + midiLabel(s.high), cls, txt));
+    });
+  ARTIST_DATA.map(a => ({ ...a, dist: Math.abs((a.low + a.high) / 2 - (low + high) / 2) + Math.abs(a.low - low) * 0.5 }))
+    .sort((x, y) => x.dist - y.dist).slice(0, 6).forEach(a => {
+      const pct = Math.max(0, Math.round((Math.min(a.high, high) - Math.max(a.low, low)) / (a.high - a.low) * 100));
+      ae.appendChild(matchRow(a.name, a.band + ' · ' + midiLabel(a.low) + '–' + midiLabel(a.high),
+        pct >= 75 ? 'fit-good' : pct >= 45 ? 'fit-stretch' : 'fit-hard', pct + '% overlap'));
+    });
+}
+
+// =====================================================================
+// Microphone
+// =====================================================================
+let micStream = null, micAnalyser = null, listening = false;
+const micBtn = $('micBtn');
+micBtn.addEventListener('click', async () => {
+  if(listening){ stopListening(); return; }
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    $('micHint').textContent = 'Microphone needs https or localhost. Open the tool from a secure address.';
+    return;
+  }
+  try{
+    const ctx = ensureAudioCtx();
+    await ctx.resume();
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false } });
+    const src = ctx.createMediaStreamSource(micStream);
+    micAnalyser = ctx.createAnalyser(); micAnalyser.fftSize = 2048;
+    src.connect(micAnalyser);
+    listening = true;
+    micBtn.textContent = 'Stop listening'; micBtn.classList.add('listening');
+    $('micHint').textContent = 'Listening… sing a steady note.';
+  }catch(err){
+    $('micHint').textContent = 'Microphone unavailable: ' + (err.message || err.name);
+  }
+});
+function stopListening(){
+  if(scoring) endScoredRun(true);
+  if(recording) stopRecording();
+  listening = false;
+  if(micStream){ micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+  micBtn.textContent = 'Start listening'; micBtn.classList.remove('listening');
+  $('micHint').textContent = 'Allow microphone access, then sing steadily. Use headphones with a song.';
+  resetNeedle();
+  setLiveKey(null, 'user-live', 'user');
+}
+
+const bufs = { mic: new Float32Array(2048), song: new Float32Array(2048), micD: new Float32Array(1024), songD: new Float32Array(1024) };
+function readPitch(an, raw, dec){
+  an.getFloatTimeDomainData(raw);
+  const sr = audioCtx.sampleRate;
+  const f = sr >= 32000 ? detectPitch(decimate2(raw, dec), sr / 2, 0.35) : detectPitch(raw, sr, 0.35);
+  return f > 0 ? { freq: f, midi: freqToMidi(f), clarity: lastClarity } : null;
+}
+function readUserMidi(){ return (listening && micAnalyser) ? readPitch(micAnalyser, bufs.mic, bufs.micD) : null; }
+function readSongMidi(){ return (songPlaying && songAnalyser) ? readPitch(songAnalyser, bufs.song, bufs.songD) : null; }
+
+// =====================================================================
+// Modes
+// =====================================================================
+const MODES = { hear: $('modeHear'), mic: $('modeMic'), song: $('modeSong'), range: $('modeRange') };
+function setMode(mode){
+  currentMode = mode;
+  Object.entries(MODES).forEach(([k, b]) => b.classList.toggle('active', k === mode));
+  const song = mode === 'song';
+  $('tuner').classList.toggle('song-mode', song);
+  $('micControls').style.display = mode === 'hear' ? 'none' : 'block';
+  $('songControls').style.display = song ? 'block' : 'none';
+  $('rangeControls').style.display = mode === 'range' ? 'block' : 'none';
+  $('songInfoRow').style.display = song ? 'block' : 'none';
+  $('trailWrap').style.display = song ? 'block' : 'none';
+  $('upcoming').style.display = song ? 'flex' : 'none';
+  $('scoreHud').style.display = song && scoring ? 'flex' : 'none';
+  if(!song){ clearLiveKeys(); }
+  resetNeedle();
+  if(mode === 'hear'){
+    $('tunerLabel').textContent = 'Reference note';
+    statusEl.textContent = selectedMidi !== null ? 'Tap a key to hear it' : 'Tap a key below to begin';
+  } else if(mode === 'mic'){
+    $('tunerLabel').textContent = 'Target note (tap keyboard to change)';
+    statusEl.textContent = 'Press Start listening and sing the selected note';
+  } else if(song){
+    $('tunerLabel').textContent = 'Your voice vs. the song';
+    statusEl.textContent = songBuffer ? 'Press Play, and Start listening to sing along' : 'Load your isolated vocal track to begin';
+    requestAnimationFrame(() => { sizeTrail(); });
+  } else {
+    $('tunerLabel').textContent = 'Range test';
+    statusEl.textContent = 'Press Start listening, then Start range test';
+  }
+}
+Object.entries(MODES).forEach(([k, b]) => b.addEventListener('click', () => setMode(k)));
+
+// =====================================================================
+// Main loop
+// =====================================================================
+let lastDetect = 0, user = null, song = null, lastUserSeen = -1, lastPlayRow = -1;
+function mainLoop(now){
+  let tick = false;
+  if(audioCtx && now - lastDetect >= 25){
+    lastDetect = now; tick = true;
+    user = readUserMidi();
+    song = currentMode === 'song' ? readSongMidi() : null;
+    if(user) lastUserSeen = audioCtx.currentTime;
+  }
+
+  if(currentMode === 'mic' && tick && user){
+    const u = midiToNoteName(user.midi);
+    showBigNote(user.midi);
+    $('hzReadout').textContent = user.freq.toFixed(1) + ' Hz (you)';
+    setNeedle((user.midi - u.rounded) * 100);
+    statusEl.textContent = selectedMidi !== null ? statusForDiff(user.midi - selectedMidi) : 'Pick a target note on the keyboard';
+    setLiveKey(u.rounded, 'user-live', 'user');
+  } else if(currentMode === 'range' && tick && user){
+    const u = midiToNoteName(user.midi);
+    showBigNote(user.midi);
+    $('hzReadout').textContent = user.freq.toFixed(1) + ' Hz (you)';
+    setNeedle((user.midi - u.rounded) * 100);
+    setLiveKey(u.rounded, 'user-live', 'user');
+    handleRangeCapture(user.midi);
+  } else if(currentMode === 'song'){
+    const t = currentSongTime();
+    if(tick){
+      if(song){ $('songNoteName').textContent = midiLabel(song.midi); $('songHz').textContent = song.freq.toFixed(1) + ' Hz'; }
+      if(user){
+        const u = midiToNoteName(user.midi);
+        showBigNote(user.midi);
+        $('hzReadout').textContent = user.freq.toFixed(1) + ' Hz (you)';
+        const exp = songPlaying ? noteAt(t - latencySongSec()) : null;
+        if(exp && !exp.uncertain){ const diff = user.midi - (exp.note + keyShift); setNeedle(diff * 100); statusEl.textContent = statusForDiff(diff); }
+        else if(song){ const diff = user.midi - song.midi; setNeedle(diff * 100); statusEl.textContent = statusForDiff(diff); }
+        else setNeedle((user.midi - u.rounded) * 100);
+        if(songPlaying && !comparing){
+          userTrail.push({ t: t - latencySongSec(), midi: user.midi });
+          if(userTrail.length > 1600) userTrail.splice(0, 400);
+        }
+      }
+      setLiveKey(user ? Math.round(user.midi) : null, 'user-live', 'user');
+      if(scoring && songPlaying) gradeFrame(t, user ? user.midi : null);
+    }
+    if(songPlaying){
+      updateUpcoming(t);
+      const now2 = noteAt(t);
+      setLiveKey(now2 ? now2.note + keyShift : null, 'song-live', 'song');
+      if(now2) scrollPianoTo(now2.note + keyShift);
+      if($('mapPanel').classList.contains('open') && noteMap.length){
+        const idx = indexAt(t);
+        if(idx !== lastPlayRow){
+          const prev = document.querySelector('.map-row.playhead'); if(prev) prev.classList.remove('playhead');
+          const row = document.querySelector('.map-row[data-index="' + idx + '"]');
+          if(row){
+            row.classList.add('playhead');
+            const list = $('mapList');
+            if(row.offsetTop < list.scrollTop || row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight){
+              list.scrollTop = row.offsetTop - list.clientHeight / 2;
+            }
+          }
+          lastPlayRow = idx;
+        }
+      }
+    }
+    if(songBuffer || noteMap.length) drawTrail(t);
+  }
+
+  if(songBuffer && songPlaying){
+    const t = currentSongTime();
+    updateScrubUI(t);
+    if(!comparing && loopA !== null && loopB !== null && t >= loopB){
+      if(recording) stopRecording();     // a take covers one pass, so it lines up with the song
+      userTrail = [];
+      startSongAt(loopA);
+    }
+  }
+  requestAnimationFrame(mainLoop);
+}
+
+// =====================================================================
+// Init
+// =====================================================================
+readColors();
+updateKeySpeedUI();
+selectNote(51, { play: false });
+requestAnimationFrame(mainLoop);
+</script>
+</body>
+</html>
