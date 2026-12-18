@@ -631,6 +631,7 @@ const MONO_SR = 22050;
 let lastClarity = 0;      // 1 - YIN dip depth: ~0.9 for one clean voice
 let lastRivalRatio = 0;   // strength of a competing, non-harmonic period (a second voice)
 let lastRms = 0;          // loudness of the last frame
+let lastOctaveFixed = false;
 const yinScratch = { d: new Float32Array(1), size: 0 };
 
 // YIN pitch detector (de Cheveigné & Kawahara). Returns Hz or -1.
@@ -641,6 +642,7 @@ function detectPitch(x, sr, maxDip){
   for(let i = 0; i < n; i++) rms += x[i] * x[i];
   rms = Math.sqrt(rms / n);
   lastRms = rms;
+  lastOctaveFixed = false;
   if(rms < 0.008) return -1;
 
   const tauMin = Math.max(2, Math.floor(sr / 1050));
@@ -738,9 +740,23 @@ function detectPitch(x, sr, maxDip){
   lastClarity = Math.max(0, Math.min(1, 1 - dmin));
   lastRivalRatio = composite ? 1 : (rival >= 1 ? 0 : (1 - rival) / Math.max(1e-6, 1 - dmin));
 
-  const f = sr / fine;
-  if(f < 65 || f > 1050) return -1;
-  return f;
+  // Octave-up check. When a voice's 2nd harmonic dominates (breathy singing, some
+  // vowels, and phone mics that cut a male voice's low end), YIN locks onto the 2nd
+  // harmonic and reads a full octave high. A real note at f has nothing at f/2,
+  // 3f/2 or 5f/2; a misread one does (its true fundamental and 3rd harmonic), so
+  // energy there means the true note is an octave lower.
+  let fOut = sr / fine;
+  if(!composite && 2 * fine <= tauMax && fOut >= 130){
+    const A = harmonicAmps(x, sr, fOut / 2, 6);            // f/2, f, 3f/2, 2f, 5f/2, 3f
+    const mx = Math.max(...A);
+    const odd = (A[0] || 0) + (A[2] || 0) + (A[4] || 0);
+    if(mx > 0 && odd >= 0.15 * mx && d[Math.round(2 * fine)] < 0.3){
+      fOut = fOut / 2;
+      lastOctaveFixed = true;
+    }
+  }
+  if(fOut < 65 || fOut > 1050) return -1;
+  return fOut;
 }
 
 // Magnitudes of harmonics 1..H of f0 in frame x (Hann-windowed Goertzel).
@@ -884,6 +900,7 @@ async function wsolaStretch(x, alpha, onProgress, isCancelled){
 
 // Key that best fits a song range into a singer's range (penalises going over the top more).
 // ---- Analysis of a recording of yourself ----
+const RANGE_MIN_SECONDS = 1.5;
 // raw: frames from analyzeFrames. Splits the take into held notes and measures,
 // per note, the average offset from the true note (cents), slow drift, and
 // vibrato (a 4-8 Hz wobble, which is a technique, so it is not counted as drift).
@@ -972,8 +989,19 @@ function analyzeSinging(rawIn, hop, opts){
                   voicedPct: raw.length ? voiced / raw.length : 0, duration: raw.length * hop };
   if(!used.length) return { held, stats, raw };
   const all = used.flatMap(h => h.offs).sort((a, b) => a - b);
-  const notes = used.map(h => h.note);
+  // A note only counts toward your RANGE if you spent more than RANGE_MIN_SECONDS
+  // on it in total, so a one-off brief note (or a misread) cannot stretch it.
+  const noteTime = {};
+  used.forEach(h => { noteTime[h.note] = (noteTime[h.note] || 0) + h.dur; });
+  // In short takes few notes could ever reach 1.5 s, so the bar scales down to a
+  // tenth of the singing time; from about 15 s of singing up it is the full 1.5 s.
+  const heldTotal = used.reduce((a, h) => a + h.dur, 0);
+  const rangeMin = Math.min(RANGE_MIN_SECONDS, 0.1 * heldTotal);
+  const solid = used.filter(h => noteTime[h.note] > rangeMin);
+  const notes = (solid.length ? solid : used).map(h => h.note);
   const lo = Math.min(...notes), hi = Math.max(...notes);
+  const brief = [...new Set(used.map(h => h.note))].filter(n => n < lo || n > hi).sort((a, b) => a - b)
+                  .map(n => ({ note: n, seconds: noteTime[n] }));
   const band = (from, to) => {
     const sel = used.filter(h => h.note >= from && h.note <= to).flatMap(h => h.offs);
     return sel.length ? sel.reduce((a, b) => a + b, 0) / sel.length : null;
@@ -985,7 +1013,7 @@ function analyzeSinging(rawIn, hop, opts){
     drift: used.reduce((a, h) => a + h.drift, 0) / used.length,
     vibratoCount: used.filter(h => h.vibrato).length,
     vibratoRate: (() => { const v = used.filter(h => h.vibrato); return v.length ? v.reduce((a, h) => a + h.vibrato.rate, 0) / v.length : null; })(),
-    lo, hi,
+    lo, hi, noteTime, brief, rangeMin,
     longest: used.reduce((a, h) => h.dur > a.dur ? h : a, used[0]),
     ...(() => {          // tessitura: the middle 80% of the time you spent on held notes
       const wt = used.map(h => ({ note: h.note, dur: h.dur })).sort((a, b) => a.note - b.note);
@@ -2504,8 +2532,9 @@ function renderAnalysis(){
   if(S.vibratoCount) say('Vibrato on ' + S.vibratoCount + ' of ' + usedHeld.length + ' held notes, around ' + S.vibratoRate.toFixed(1) + ' Hz' + (S.vibratoRate < 4.5 ? ' (slow, can sound wobbly)' : S.vibratoRate > 7 ? ' (fast, can sound nervous)' : ', a natural rate') + '. Vibrato is not counted against you.', 'good');
   const r = LS.get(RANGE_KEY, null);
   if(r){
-    const above = [...new Set(usedHeld.filter(h => h.note > r.high).map(h => h.note))].sort((a, b) => a - b);
-    const below = [...new Set(usedHeld.filter(h => h.note < r.low).map(h => h.note))].sort((a, b) => a - b);
+    const counts = h => S.noteTime[h.note] > S.rangeMin || !S.brief.length && h.note >= S.lo && h.note <= S.hi;
+    const above = [...new Set(usedHeld.filter(h => h.note > r.high && counts(h)).map(h => h.note))].sort((a, b) => a - b);
+    const below = [...new Set(usedHeld.filter(h => h.note < r.low && counts(h)).map(h => h.note))].sort((a, b) => a - b);
     if(above.length) say(above.length + ' note' + (above.length > 1 ? 's' : '') + ' went above your comfortable top (' + midiLabel(r.high) + '): ' + above.map(midiLabel).join(', ') + '. Check how those sound in the playback.', 'warn');
     if(below.length) say(below.length + ' note' + (below.length > 1 ? 's' : '') + ' went below your comfortable bottom (' + midiLabel(r.low) + '): ' + below.map(midiLabel).join(', ') + '.', 'warn');
     if(!above.length && !below.length) say('Everything stayed inside your comfortable range (' + midiLabel(r.low) + '–' + midiLabel(r.high) + ').', 'good');
@@ -2548,7 +2577,7 @@ function renderAnaVoice(){
   renderVoiceChart(S.lo, S.hi, cls, chart, [S.tessLo, S.tessHi]);
 
   p('Most of your singing here sat between ' + midiLabel(S.tessLo) + ' and ' + midiLabel(S.tessHi) + ', centred on ' + midiLabel(S.tessMid) +
-    ', with notes from ' + midiLabel(S.lo) + ' up to ' + midiLabel(S.hi) + '. That is where a ' + cls.type.toLowerCase() + ' voice is most at home' +
+    ', with notes from ' + midiLabel(S.lo) + ' up to ' + midiLabel(S.hi) + ' (counting notes held over ' + S.rangeMin.toFixed(1) + 's in total). That is where a ' + cls.type.toLowerCase() + ' voice is most at home' +
     (cls.close ? ', though it is close to ' + cls.close.toLowerCase() + ' too.' : '.'));
 
   const r = LS.get(RANGE_KEY, null);
@@ -2586,6 +2615,13 @@ function renderAnaVoice(){
 
 function sayMarked(){
   const S = ana.result.stats, insights = $('anaInsights');
+  if(S.brief && S.brief.length){
+    const d = document.createElement('div'); d.className = 'insight';
+    d.textContent = S.brief.map(b => midiLabel(b.note) + ' (' + b.seconds.toFixed(1) + 's)').join(', ') +
+      (S.brief.length > 1 ? ' are' : ' is') + ' left out of your range: a note needs more than ' + S.rangeMin.toFixed(1) + 's in total to count. ' +
+      (S.brief.length > 1 ? 'They still count' : 'It still counts') + ' for accuracy.';
+    insights.appendChild(d);
+  }
   const marked = ana.result.held.filter(h => h.suspect);
   if(marked.length){
     const d = document.createElement('div'); d.className = 'insight warn';
@@ -2636,7 +2672,8 @@ function renderAnaNotes(){
     const info = document.createElement('span');
     const off = document.createElement('span'); off.className = 'ana-off'; off.style.color = offColor(h.offset); off.textContent = centsText(h.offset);
     const desc = document.createElement('span'); desc.className = 'ana-desc';
-    desc.textContent = ' ' + h.dur.toFixed(1) + 's' + (h.vibrato ? ' · vibrato' : '') + (h.drift >= 12 ? ' · drifts' : '');
+    const isBrief = ana.result.stats.brief && ana.result.stats.brief.some(b => b.note === h.note) && !(h.suspect && !ana.includeSuspect);
+    desc.textContent = ' ' + h.dur.toFixed(1) + 's' + (h.vibrato ? ' · vibrato' : '') + (h.drift >= 12 ? ' · drifts' : '') + (isBrief ? ' · not in range (under ' + ana.result.stats.rangeMin.toFixed(1) + 's total)' : '');
     info.append(off, desc);
     if(h.suspect){
       const q = document.createElement('span'); q.className = 'q-tag'; q.textContent = '?';
