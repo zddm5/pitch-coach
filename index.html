@@ -162,6 +162,21 @@
   .hold-meter{ display:none; height:6px; background:var(--panel-2); border-radius:3px; margin:14px auto 0; max-width:280px; overflow:hidden; }
   .hold-fill{ height:100%; width:0%; background:var(--green); transition:width .1s linear; }
 
+  .sex-row{ display:flex; align-items:center; justify-content:center; gap:10px; margin-bottom:14px; }
+  .sex-label{ font-size:12px; color:var(--text-dim); }
+  .vchart{ margin:2px 0 12px; }
+  .vrow{ display:grid; grid-template-columns:118px 1fr; gap:10px; align-items:center; padding:5px 0; }
+  .vname{ font-size:12px; color:var(--text-dim); line-height:1.25; }
+  .vname .sub{ display:block; font-family:var(--mono); font-size:10px; }
+  .vrow.match .vname{ color:var(--text); font-weight:600; }
+  .vtrack{ position:relative; height:14px; background:var(--panel-2); border-radius:7px; }
+  .vbar{ position:absolute; top:0; bottom:0; border-radius:7px; background:var(--blue-dim); }
+  .vrow.match .vbar{ background:var(--blue); }
+  .vrow.you .vbar{ background:var(--green); }
+  .vrow.you .vname{ color:var(--green); font-weight:600; }
+  .vaxis{ position:relative; height:14px; }
+  .vaxis span{ position:absolute; transform:translateX(-50%); font-family:var(--mono); font-size:10px; color:var(--text-dim); }
+
   /* Panels */
   .panel{ display:none; }
   .result-head{ display:flex; justify-content:space-between; align-items:flex-end; padding-bottom:12px; border-bottom:1px solid var(--line); margin-bottom:12px; gap:12px; }
@@ -261,14 +276,14 @@
   <header>
     <div class="kicker">Vocal reference tool</div>
     <h1>Sing Each Note</h1>
-    <p>Hear any note with its octave, test your voice, follow a song's melody on a live pitch trail, change its key or speed, record takes and track your progress.</p>
+    <p>Find your range and voice type, then hear any note, test your pitch, and practise songs on a live pitch trail in the key that suits you.</p>
   </header>
 
   <div class="mode-toggle">
-    <button class="mode-btn active" id="modeHear">Reference</button>
+    <button class="mode-btn active" id="modeRange">My range</button>
+    <button class="mode-btn" id="modeHear">Reference</button>
     <button class="mode-btn" id="modeMic">Test note</button>
     <button class="mode-btn" id="modeSong">With song</button>
-    <button class="mode-btn" id="modeRange">My range</button>
   </div>
 
   <div class="card" id="tuner">
@@ -349,6 +364,15 @@
               <button class="step-btn" id="keyUp" aria-label="Key up">+</button>
             </div>
           </div>
+          <div class="setting">
+            <span class="setting-label">Sing it</span>
+            <div class="seg" id="octSeg">
+              <button data-oct="-1">Octave down</button>
+              <button data-oct="0" class="active">As recorded</button>
+              <button data-oct="1">Octave up</button>
+            </div>
+          </div>
+          <div class="hint">Changes the notes you are scored against, not the audio. Female voices singing male songs usually want "Octave up".</div>
           <div class="suggest" id="keySuggest"><span id="keySuggestText"></span><button class="link-btn" id="keySuggestApply">Apply</button></div>
           <div class="setting">
             <span class="setting-label">Speed</span>
@@ -393,6 +417,13 @@
     <!-- Range mode -->
     <div id="rangeControls" style="display:none;">
       <div class="section">
+        <div class="sex-row">
+          <span class="sex-label">Your voice</span>
+          <div class="seg" id="sexSeg">
+            <button data-sex="male">Male</button>
+            <button data-sex="female">Female</button>
+          </div>
+        </div>
         <div class="range-step-title" id="rangeStepTitle">Find your comfortable range</div>
         <div class="range-step-body" id="rangeStepBody">This finds the lowest and highest notes you can sing comfortably, not the extremes you can force. Stop if anything feels tight.</div>
         <div class="captured-row" id="capturedRow">
@@ -459,9 +490,10 @@
       <div><div class="result-kicker">Your voice</div><div class="result-type" id="resultType">—</div></div>
       <div class="result-range" id="resultRange">—</div>
     </div>
+    <div class="vchart" id="voiceChart"></div>
     <div class="result-note" id="resultNote"></div>
     <div class="match-section"><div class="match-title">Songs that sit in your range</div><div id="songMatches"></div></div>
-    <div class="match-section"><div class="match-title">Vocalists with a similar range</div><div id="artistMatches"></div></div>
+    <div class="match-section" id="artistSection"><div class="match-title">Vocalists with a similar range</div><div id="artistMatches"></div></div>
   </div>
 
   <div>
@@ -499,6 +531,8 @@ function fmtTime(s){
 function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
 function keyLabel(s){ return s === 0 ? 'Original' : (s > 0 ? '+' : '−') + Math.abs(s) + ' semitone' + (Math.abs(s) === 1 ? '' : 's'); }
 function keyShort(s){ return s === 0 ? 'orig key' : 'key ' + (s > 0 ? '+' : '−') + Math.abs(s); }
+function octLabel(o){ return o === 0 ? '' : o > 0 ? 'octave up' : 'octave down'; }
+function settingLabel(s, o){ return keyShort(s) + (o ? ' · ' + octLabel(o) : ''); }
 
 // =====================================================================
 // DSP-START  (no DOM in this block; it is unit-tested on its own)
@@ -754,13 +788,29 @@ async function wsolaStretch(x, alpha, onProgress, isCancelled){
 }
 
 // Key that best fits a song range into a singer's range (penalises going over the top more).
+// Best way to fit a song's range into a singer's range, as a total move T in
+// semitones. If some move fits completely, take the smallest one (going over the
+// top counts double). If the song is wider than the singer, centre it instead of
+// shoving it to one end. Moves of 8+ are written as an octave plus a key change
+// so playback never shifts more than 7 semitones.
 function suggestShift(userLow, userHigh, songLow, songHigh){
-  let best = 0, bestPen = Infinity;
-  for(let s = -7; s <= 7; s++){
-    const pen = Math.max(0, songHigh + s - userHigh) * 2 + Math.max(0, userLow - (songLow + s));
-    if(pen < bestPen || (pen === bestPen && Math.abs(s) < Math.abs(best))){ bestPen = pen; best = s; }
+  let fit = null, centre = null;
+  for(let T = -19; T <= 19; T++){
+    const over = Math.max(0, songHigh + T - userHigh), under = Math.max(0, userLow - (songLow + T));
+    const pen = over * 2 + under;
+    if(pen === 0 && (!fit || Math.abs(T) < Math.abs(fit.T))) fit = { T, pen };
+    const c = Math.max(over, under) + Math.abs(T) * 0.01;
+    if(!centre || c < centre.c) centre = { T, pen, c };
   }
-  return { shift: best, penalty: bestPen };
+  const pick = fit || centre;
+  const octave = Math.abs(pick.T) >= 8 ? Math.sign(pick.T) : 0;
+  return { shift: pick.T - 12 * octave, octave, penalty: pick.pen, cost: pick.pen + Math.abs(pick.T) * 0.01 };
+}
+function changeLabel(b){
+  const parts = [];
+  if(b.octave) parts.push(b.octave > 0 ? 'an octave up' : 'an octave down');
+  if(b.shift) parts.push('key ' + (b.shift > 0 ? '+' : '−') + Math.abs(b.shift));
+  return parts.join(', ') || 'as recorded';
 }
 // DSP-END
 // =====================================================================
@@ -991,16 +1041,16 @@ function renderMap(){
     return;
   }
 
-  sub.textContent = 'Tap a row to hear the note, "Go" to jump there.' + (keyShift ? ' Shown in ' + keyShort(keyShift) + '.' : '');
+  sub.textContent = 'Tap a row to hear the note, "Go" to jump there.' + ((keyShift || octaveShift) ? ' Shown in ' + settingLabel(keyShift, octaveShift) + '.' : '');
   const confident = noteMap.filter(s => !s.uncertain);
   const notes = (confident.length >= 5 ? confident : noteMap).map(s => s.note);
   mapLo = Math.min(...notes); mapHi = Math.max(...notes);
   $('rangeSummary').style.display = 'flex';
-  $('rangeLow').textContent = midiLabel(mapLo + keyShift);
-  $('rangeHigh').textContent = midiLabel(mapHi + keyShift);
+  $('rangeLow').textContent = midiLabel(tgt(mapLo));
+  $('rangeHigh').textContent = midiLabel(tgt(mapHi));
   const span = mapHi - mapLo;
   $('rangeSpan').textContent = Math.floor(span / 12) + 'oct ' + (span % 12) + 'st';
-  new Set(notes).forEach(n => { if(keyEls[n + keyShift]) keyEls[n + keyShift].classList.add('in-song'); });
+  new Set(notes).forEach(n => { if(keyEls[tgt(n)]) keyEls[tgt(n)].classList.add('in-song'); });
 
   const maxDur = Math.max(...noteMap.map(s => s.end - s.start));
   noteMap.forEach((s, i) => {
@@ -1008,14 +1058,14 @@ function renderMap(){
     row.className = 'map-row' + (s.uncertain ? ' uncertain' : '');
     row.dataset.index = i;
     const t = document.createElement('span'); t.className = 'map-time'; t.textContent = fmtTime(s.start);
-    const n = document.createElement('span'); n.className = 'map-note'; n.textContent = midiLabel(s.note + keyShift);
+    const n = document.createElement('span'); n.className = 'map-note'; n.textContent = midiLabel(tgt(s.note));
     if(s.uncertain){ const q = document.createElement('span'); q.className = 'q-tag'; q.textContent = '?'; n.append(' ', q); }
     const tr = document.createElement('span'); tr.className = 'map-bar-track';
     const bar = document.createElement('span'); bar.className = 'map-bar';
     bar.style.width = Math.max(6, (s.end - s.start) / maxDur * 100) + '%'; tr.appendChild(bar);
     const go = document.createElement('button'); go.className = 'jump-btn'; go.textContent = 'Go';
     go.addEventListener('click', ev => { ev.stopPropagation(); seekTo(Math.max(0, s.start - 0.3)); });
-    row.addEventListener('click', () => selectNote(s.note + keyShift, { play: true }));
+    row.addEventListener('click', () => selectNote(tgt(s.note), { play: true }));
     row.append(t, n, tr, go);
     list.appendChild(row);
   });
@@ -1043,7 +1093,10 @@ function indexAt(t){
 // =====================================================================
 // Playback engine: key shift + speed via WSOLA, times kept in original seconds
 // =====================================================================
-let keyShift = 0, speedSetting = 1;
+let keyShift = 0, speedSetting = 1, octaveShift = 0;
+// The note the singer should hit: playback key shift plus the chosen octave.
+// The octave never changes the audio, only what you are scored against.
+function tgt(note){ return note + keyShift + 12 * octaveShift; }
 let currentSpec = null;           // { buffer, rate, alpha, speed, shift }
 const procCache = new Map();
 let procToken = 0, processing = false;
@@ -1223,6 +1276,16 @@ function updateLoopUI(){
 function updateKeySpeedUI(){
   $('keyVal').textContent = keyLabel(keyShift);
   document.querySelectorAll('#speedSeg button').forEach(b => b.classList.toggle('active', parseFloat(b.dataset.speed) === speedSetting));
+  document.querySelectorAll('#octSeg button').forEach(b => b.classList.toggle('active', parseInt(b.dataset.oct, 10) === octaveShift));
+}
+function changeOctave(o){
+  if(o === octaveShift) return;
+  if(scoring) endScoredRun(true);
+  octaveShift = o;
+  updateKeySpeedUI();
+  clearLiveKeys();
+  userTrail = [];
+  if(noteMap.length) renderMap();
 }
 function changeKey(s){
   keyShift = clamp(s, -7, 7);
@@ -1232,6 +1295,7 @@ function changeKey(s){
 }
 $('keyDown').addEventListener('click', () => changeKey(keyShift - 1));
 $('keyUp').addEventListener('click', () => changeKey(keyShift + 1));
+document.querySelectorAll('#octSeg button').forEach(b => b.addEventListener('click', () => changeOctave(parseInt(b.dataset.oct, 10))));
 document.querySelectorAll('#speedSeg button').forEach(b => b.addEventListener('click', () => {
   speedSetting = parseFloat(b.dataset.speed);
   updateKeySpeedUI();
@@ -1242,28 +1306,33 @@ let latencyMs = 120;
 $('latencySlider').addEventListener('input', e => { latencyMs = parseInt(e.target.value, 10); $('latencyVal').textContent = latencyMs + ' ms'; });
 function latencySongSec(){ return latencyMs / 1000 * (currentSpec ? currentSpec.speed : 1); }
 
-let suggestedShift = 0;
+let suggested = null;
 function updateSuggestion(){
   const box = $('keySuggest');
   const r = LS.get(RANGE_KEY, null);
   if(!r || !noteMap.length){ box.style.display = 'none'; return; }
   const s = suggestShift(r.low, r.high, mapLo, mapHi);
-  suggestedShift = s.shift;
+  suggested = s;
   box.style.display = 'flex';
   const txt = $('keySuggestText');
   const apply = $('keySuggestApply');
-  if(s.shift === 0){
-    txt.textContent = s.penalty === 0 ? 'Fits your range in the original key.' : 'Original key is your closest fit, but it still stretches your range.';
-    apply.style.display = 'none';
+  if(s.shift === 0 && s.octave === 0){
+    txt.textContent = s.penalty === 0 ? 'Fits your range as recorded.' : 'As recorded is your closest fit, but it still stretches your range.';
   } else {
-    txt.textContent = 'Best key for your range (' + midiLabel(r.low) + '–' + midiLabel(r.high) + '): ';
-    const strong = document.createElement('strong'); strong.textContent = (s.shift > 0 ? '+' : '−') + Math.abs(s.shift);
+    txt.textContent = 'Best fit for your range (' + midiLabel(r.low) + '–' + midiLabel(r.high) + '): ';
+    const strong = document.createElement('strong'); strong.textContent = changeLabel(s);
     txt.appendChild(strong);
     if(s.penalty > 0) txt.append(' (still a stretch)');
-    apply.style.display = keyShift === s.shift ? 'none' : 'inline-block';
   }
+  apply.style.display = (keyShift === s.shift && octaveShift === s.octave) ? 'none' : 'inline-block';
 }
-$('keySuggestApply').addEventListener('click', () => changeKey(suggestedShift));
+$('keySuggestApply').addEventListener('click', () => {
+  if(!suggested) return;
+  const keyChanged = suggested.shift !== keyShift;
+  octaveShift = suggested.octave;
+  if(keyChanged) changeKey(suggested.shift);
+  else { updateKeySpeedUI(); if(noteMap.length) renderMap(); }
+});
 
 // =====================================================================
 // Pitch trail
@@ -1290,7 +1359,7 @@ function sizeTrail(){
 window.addEventListener('resize', () => { sizeTrail(); drawHistChart(); });
 
 function computeView(){
-  if(noteMap.length){ viewLo = mapLo + keyShift - 3; viewHi = mapHi + keyShift + 3; }
+  if(noteMap.length){ viewLo = tgt(mapLo) - 3; viewHi = tgt(mapHi) + 3; }
   else { viewLo = 43; viewHi = 64; }
   while(viewHi - viewLo < 14){ viewLo--; viewHi++; }
 }
@@ -1307,7 +1376,7 @@ function roundRect(ctx, x, y, w, h, r){
 function trailColorFor(t, midi){
   const seg = noteAt(t);
   if(!seg || seg.uncertain) return COLORS['text-dim'];
-  const diff = Math.abs(midi - (seg.note + keyShift));
+  const diff = Math.abs(midi - (tgt(seg.note)));
   return diff <= 1 ? COLORS.green : COLORS.red;
 }
 
@@ -1344,7 +1413,7 @@ function drawTrail(now){
     for(; i < noteMap.length && noteMap[i].start <= t1; i++){
       const s = noteMap[i];
       if(s.end < t0) continue;
-      const m = s.note + keyShift;
+      const m = tgt(s.note);
       if(m < viewLo || m > viewHi) continue;
       const xs = Math.max(LABEL, X(s.start)), xe = Math.min(trailW, X(s.end + 0.05));
       if(xe <= xs) continue;
@@ -1397,14 +1466,14 @@ function updateUpcoming(t){
   const curIsNow = idx >= 0 && t <= noteMap[idx].end + 0.08;
   if(!curIsNow) idx++;
   idx = clamp(idx, 0, noteMap.length - 1);
-  const key = idx + '|' + curIsNow + '|' + keyShift;
+  const key = idx + '|' + curIsNow + '|' + tgt(0);
   if(key === lastUpKey) return;
   lastUpKey = key;
   upcomingEl.textContent = '';
   for(let k = idx; k < Math.min(idx + 4, noteMap.length); k++){
     const chip = document.createElement('span');
     chip.className = 'up-chip' + (k === idx ? (curIsNow ? ' now' : ' next') : '');
-    chip.textContent = midiLabel(noteMap[k].note + keyShift);
+    chip.textContent = midiLabel(tgt(noteMap[k].note));
     upcomingEl.appendChild(chip);
   }
 }
@@ -1441,7 +1510,7 @@ function gradeFrame(t, userMidi){
   const tl = t - latencySongSec();
   const exp = noteAt(tl) || noteAt(tl - 0.12) || noteAt(tl + 0.12);
   if(!exp || exp.uncertain) return;
-  const target = exp.note + keyShift;
+  const target = tgt(exp.note);
   scoreData.frames++;
   const rec = scoreData.byNote[target] || (scoreData.byNote[target] = { total:0, good:0, octave:0, sharp:0, flat:0 });
   rec.total++;
@@ -1484,7 +1553,7 @@ function endScoredRun(showCard){
   const g = gradedCount(d);
   const acc = g ? (d.perfect + d.close) / g * 100 : 0;
   saveRun({ ts: Date.now(), score: d.score, acc: Math.round(acc), octave: Math.round(d.octave / g * 100),
-            shift: currentSpec.shift, speed: currentSpec.speed, section: d.section, best: d.best });
+            shift: currentSpec.shift, octave: octaveShift, speed: currentSpec.speed, section: d.section, best: d.best });
   renderHistory();
   if(showCard !== false) renderScorecard(d, acc);
   statusEl.textContent = 'Run complete — ' + Math.round(acc) + '% accuracy';
@@ -1498,7 +1567,7 @@ function renderScorecard(d, acc){
   fs.textContent = d.score.toLocaleString() + ' pts';
   const sub = document.createElement('span');
   sub.style.cssText = 'display:block;color:var(--text-dim)';
-  sub.textContent = Math.round(acc) + '% accuracy · best streak ' + d.best + ' · ' + keyShort(currentSpec.shift) + ' · ' + Math.round(currentSpec.speed * 100) + '%';
+  sub.textContent = Math.round(acc) + '% accuracy · best streak ' + d.best + ' · ' + settingLabel(currentSpec.shift, octaveShift) + ' · ' + Math.round(currentSpec.speed * 100) + '%';
   fs.appendChild(sub);
 
   const bd = $('breakdown'); bd.textContent = '';
@@ -1706,7 +1775,7 @@ function renderHistory(){
     const dt = new Date(r.ts);
     when.textContent = dt.toLocaleDateString(undefined, { day:'numeric', month:'short' }) + ' ' + dt.toLocaleTimeString(undefined, { hour:'2-digit', minute:'2-digit' });
     const sub = document.createElement('span'); sub.className = 'sub';
-    sub.textContent = (r.section ? fmtTime(r.section[0]) + '–' + fmtTime(r.section[1]) : 'whole song') + ' · ' + keyShort(r.shift) + ' · ' + Math.round(r.speed * 100) + '%';
+    sub.textContent = (r.section ? fmtTime(r.section[0]) + '–' + fmtTime(r.section[1]) : 'whole song') + ' · ' + settingLabel(r.shift, r.octave || 0) + ' · ' + Math.round(r.speed * 100) + '%';
     when.appendChild(sub);
     const acc = document.createElement('span'); acc.className = 'hist-acc'; acc.textContent = r.acc + '%';
     acc.style.color = r.acc >= 85 ? 'var(--green)' : r.acc >= 70 ? 'var(--cyan)' : 'var(--text)';
@@ -1806,30 +1875,60 @@ const ARTIST_DATA = [
   { name:'Billie Joe Armstrong', band:'Green Day', low:45, high:69 },
   { name:'Ian Curtis', band:'Joy Division', low:38, high:60 }
 ];
-function classifyVoice(low){
-  if(low <= 40) return { type:'Bass', note:'Your low end is unusually strong. Most rock leads sit above your sweet spot, so transposing down often works better than reaching up.' };
-  if(low <= 45) return { type:'Baritone', note:'The most common range for rock and indie frontmen. Most of the material you cover was written by and for baritones.' };
-  if(low <= 48) return { type:'Baritone-Tenor', note:'Between baritone and tenor, a flexible place to be. Most indie rock leads land inside your range without transposing.' };
-  if(low <= 52) return { type:'Tenor', note:'Easy access to the higher rock register. Watch that low verses of baritone songs do not disappear on you.' };
-  return { type:'High Tenor', note:'Your range sits high. Baritone songs may feel muddy at the bottom, so transposing up can suit you.' };
+// Typical classical voice-type ranges (MIDI). A comfortable range test usually
+// comes out narrower than these, so the low note carries most of the weight.
+const VOICE_TYPES = {
+  male:   [ { type:'Bass', low:40, high:64 }, { type:'Baritone', low:45, high:69 }, { type:'Tenor', low:48, high:72 } ],
+  female: [ { type:'Contralto', low:53, high:77 }, { type:'Mezzo-soprano', low:57, high:81 }, { type:'Soprano', low:60, high:84 } ]
+};
+const VOICE_NOTES = {
+  'Bass': 'The lowest male voice. Most rock leads sit above your sweet spot, so bringing the key down usually works better than reaching up.',
+  'Baritone': 'The most common male voice, and the one most rock and indie frontmen have. Most of what you cover was written by and for baritones.',
+  'Tenor': 'The higher male voice, with easy access to the bright rock register. Watch that the low verses of baritone songs do not disappear on you.',
+  'Contralto': 'The lowest female voice, and the rarest. Male rock songs often sit well for you an octave up, sometimes with the key brought down a little.',
+  'Mezzo-soprano': 'The most common female voice. Songs written for male baritones usually work an octave up; tenor songs may need the key brought down.',
+  'Soprano': 'The highest female voice. Male rock songs an octave up can sit low for you, so raising the key often helps them shine.'
+};
+function classifyVoice(low, high, sex){
+  const list = VOICE_TYPES[sex] || VOICE_TYPES.male;
+  const scored = list.map(v => ({ ...v, score: Math.abs(low - v.low) * 0.7 + Math.abs(high - v.high) * 0.3 }))
+                     .sort((a, b) => a.score - b.score);
+  const best = scored[0], second = scored[1];
+  return { type: best.type, close: (second.score - best.score) < 1.2 ? second.type : null, list, note: VOICE_NOTES[best.type] };
 }
+
+let voiceSex = (LS.get(RANGE_KEY, null) || {}).sex || null;
+function updateSexUI(){
+  document.querySelectorAll('#sexSeg button').forEach(b => b.classList.toggle('active', b.dataset.sex === voiceSex));
+}
+document.querySelectorAll('#sexSeg button').forEach(b => b.addEventListener('click', () => {
+  voiceSex = b.dataset.sex;
+  updateSexUI();
+  const r = LS.get(RANGE_KEY, null);
+  if(r && rangeStage !== 1 && rangeStage !== 2){        // reclassify a saved range straight away
+    r.sex = voiceSex; LS.set(RANGE_KEY, r);
+    renderRangeResults(r.low, r.high, voiceSex, r.ts);
+  }
+  if(currentMode === 'range' && !listening) statusEl.textContent = 'Press Start listening, then Start range test';
+}));
 
 let rangeStage = 0, capLow = null, capHigh = null, holdFrames = 0, holdCandidate = null;
 const HOLD_REQUIRED = 30;   // ~0.75 s at the 40 Hz detection rate
 
 $('rangeActionBtn').addEventListener('click', () => {
+  if(!voiceSex){ statusEl.textContent = 'Choose Male or Female first'; return; }
   if(!listening){ statusEl.textContent = 'Press Start listening first, then run the test'; return; }
   if(rangeStage === 0 || rangeStage === 3){
     rangeStage = 1; capLow = capHigh = null; holdFrames = 0; holdCandidate = null;
     $('capturedRow').style.display = 'flex'; $('holdMeter').style.display = 'block'; $('resultPanel').style.display = 'none';
     $('capLow').textContent = '—'; $('capHigh').textContent = '—';
     $('rangeStepTitle').textContent = 'Sing your lowest comfortable note';
-    $('rangeStepBody').textContent = 'Slide down to the lowest note you can hold steadily without the tone breaking up. Hold it for a second.';
+    $('rangeStepBody').textContent = 'Slide down to the lowest note you can hold steadily without the tone breaking up or feeling forced. Hold it for a second.';
     $('rangeActionBtn').textContent = 'Next: high note';
   } else if(rangeStage === 1){
     rangeStage = 2; holdFrames = 0; holdCandidate = null;
     $('rangeStepTitle').textContent = 'Sing your highest comfortable note';
-    $('rangeStepBody').textContent = 'Slide up to the highest note you can hold cleanly. Stop well before anything strains.';
+    $('rangeStepBody').textContent = 'Slide up to the highest note you can hold cleanly. Stop well before anything strains: this is your usable range, not your maximum.';
     $('rangeActionBtn').textContent = 'Finish test';
   } else if(rangeStage === 2){
     finishRangeTest();
@@ -1862,21 +1961,63 @@ function finishRangeTest(){
     $('rangeStepBody').textContent = 'Hold each note steadily for about a second so it registers, then try again.';
     return;
   }
-  LS.set(RANGE_KEY, { low: capLow, high: capHigh, ts: Date.now() });
+  const ts = Date.now();
+  LS.set(RANGE_KEY, { low: capLow, high: capHigh, sex: voiceSex, ts });
   updateSuggestion();
   $('rangeStepTitle').textContent = 'Range saved';
-  $('rangeStepBody').textContent = 'Results below. The tool now uses this to suggest a key for each song you load.';
-  const cls = classifyVoice(capLow), span = capHigh - capLow;
-  $('resultType').textContent = cls.type;
-  const rr = $('resultRange');
-  rr.textContent = midiLabel(capLow) + ' – ' + midiLabel(capHigh);
-  const s = document.createElement('span'); s.style.cssText = 'display:block;color:var(--text-dim)';
-  s.textContent = Math.floor(span / 12) + ' oct ' + (span % 12) + ' st'; rr.appendChild(s);
-  $('resultNote').textContent = cls.note;
-  renderMatches(capLow, capHigh);
-  $('resultPanel').style.display = 'block';
+  $('rangeStepBody').textContent = 'Range shifts with warm-up and fatigue, so re-run this on a different day to confirm. It is also used to suggest a key for each song you load.';
+  renderRangeResults(capLow, capHigh, voiceSex, ts);
   statusEl.textContent = 'Range test complete';
 }
+
+function renderRangeResults(low, high, sex, ts){
+  if(!sex) return;
+  const cls = classifyVoice(low, high, sex), span = high - low;
+  $('resultPanel').querySelector('.result-kicker').textContent =
+    (sex === 'female' ? 'Female' : 'Male') + ' voice' + (ts ? ' · tested ' + new Date(ts).toLocaleDateString(undefined, { day:'numeric', month:'short' }) : '');
+  const rt = $('resultType');
+  rt.textContent = cls.type;
+  if(cls.close){
+    const c = document.createElement('span');
+    c.style.cssText = 'display:block;font-size:13px;font-weight:500;color:var(--text-dim);margin-top:4px;font-family:var(--sans)';
+    c.textContent = 'close to ' + cls.close;
+    rt.appendChild(c);
+  }
+  const rr = $('resultRange');
+  rr.textContent = midiLabel(low) + ' – ' + midiLabel(high);
+  const sp = document.createElement('span'); sp.style.cssText = 'display:block;color:var(--text-dim)';
+  sp.textContent = Math.floor(span / 12) + ' oct ' + (span % 12) + ' st'; rr.appendChild(sp);
+  $('resultNote').textContent = cls.note + (cls.close ? ' Your range also overlaps a lot with ' + cls.close.toLowerCase() + ', which is common with comfortable ranges.' : '');
+  renderVoiceChart(low, high, cls);
+  renderMatches(low, high, sex);
+  $('resultPanel').style.display = 'block';
+}
+
+function renderVoiceChart(low, high, cls){
+  const el = $('voiceChart'); el.textContent = '';
+  const lo = Math.min(low, ...cls.list.map(v => v.low)) - 2;
+  const hi = Math.max(high, ...cls.list.map(v => v.high)) + 2;
+  const pct = m => (m - lo) / (hi - lo) * 100;
+  const row = (name, sub, a, b, kind) => {
+    const r = document.createElement('div'); r.className = 'vrow' + (kind ? ' ' + kind : '');
+    const n = document.createElement('div'); n.className = 'vname'; n.textContent = name;
+    const s2 = document.createElement('span'); s2.className = 'sub'; s2.textContent = sub; n.appendChild(s2);
+    const t = document.createElement('div'); t.className = 'vtrack';
+    const bar = document.createElement('div'); bar.className = 'vbar';
+    bar.style.left = pct(a) + '%'; bar.style.width = (pct(b) - pct(a)) + '%';
+    t.appendChild(bar); r.append(n, t); el.appendChild(r);
+  };
+  row('You', midiLabel(low) + '–' + midiLabel(high), low, high, 'you');
+  cls.list.slice().reverse().forEach(v => row(v.type, midiLabel(v.low) + '–' + midiLabel(v.high), v.low, v.high, v.type === cls.type ? 'match' : ''));
+  const axisRow = document.createElement('div'); axisRow.className = 'vrow';
+  axisRow.appendChild(document.createElement('div'));
+  const axis = document.createElement('div'); axis.className = 'vaxis';
+  for(let m = Math.ceil(lo / 12) * 12; m <= hi; m += 12){
+    const t = document.createElement('span'); t.style.left = pct(m) + '%'; t.textContent = midiLabel(m); axis.appendChild(t);
+  }
+  axisRow.appendChild(axis); el.appendChild(axisRow);
+}
+
 function matchRow(title, sub, fitCls, fitText){
   const row = document.createElement('div'); row.className = 'match-row';
   const n = document.createElement('span'); n.className = 'match-name'; n.textContent = title;
@@ -1884,21 +2025,31 @@ function matchRow(title, sub, fitCls, fitText){
   const f = document.createElement('span'); f.className = 'fit ' + fitCls; f.textContent = fitText;
   row.append(n, f); return row;
 }
-function renderMatches(low, high){
+function renderMatches(low, high, sex){
   const se = $('songMatches'), ae = $('artistMatches');
   se.textContent = ''; ae.textContent = '';
-  SONG_DATA.map(s => ({ ...s, pen: Math.max(0, s.high - high) * 2 + Math.max(0, low - s.low) }))
-    .sort((a, b) => a.pen - b.pen).slice(0, 10).forEach(s => {
-      const over = s.high - high, under = low - s.low;
-      let cls = 'fit-good', txt = 'in range';
-      if(over > 0 || under > 0){
-        const sug = suggestShift(low, high, s.low, s.high).shift;
-        if(over <= 2 && under <= 2){ cls = 'fit-stretch'; txt = 'slight stretch'; }
-        else { cls = 'fit-hard'; txt = over > 2 ? '+' + over + ' st too high' : '−' + under + ' st too low'; }
-        if(sug !== 0) txt += ' · try ' + (sug > 0 ? '+' : '−') + Math.abs(sug);
-      }
-      se.appendChild(matchRow(s.title, s.artist + ' · ' + midiLabel(s.low) + '–' + midiLabel(s.high), cls, txt));
-    });
+  SONG_DATA.map(s => {
+    const best = suggestShift(low, high, s.low, s.high);
+    const asIs = Math.max(0, s.high - high) * 2 + Math.max(0, low - s.low);
+    return { ...s, best, asIs, rank: Math.min(asIs, best.cost) };
+  }).sort((a, b) => a.rank - b.rank || a.asIs - b.asIs).slice(0, 10).forEach(s => {
+    const over = s.high - high, under = low - s.low;
+    let cls, txt;
+    if(over <= 0 && under <= 0){ cls = 'fit-good'; txt = 'in range'; }
+    else if(s.best.penalty === 0){ cls = 'fit-good'; txt = 'fits ' + changeLabel(s.best); }
+    else if(over <= 2 && under <= 2){ cls = 'fit-stretch'; txt = 'slight stretch'; }
+    else { cls = 'fit-hard'; txt = (over > 2 ? '+' + over + ' st too high' : '−' + under + ' st too low') + ' · try ' + changeLabel(s.best); }
+    se.appendChild(matchRow(s.title, s.artist + ' · ' + midiLabel(s.low) + '–' + midiLabel(s.high), cls, txt));
+  });
+
+  const artistSection = $('artistSection');
+  if(sex === 'female'){
+    artistSection.querySelector('.match-title').textContent = 'Vocalists with a similar range';
+    const note = document.createElement('div'); note.className = 'result-note';
+    note.textContent = 'The vocalist list only covers male rock singers so far, so there are no close matches for a female range yet.';
+    ae.appendChild(note);
+    return;
+  }
   ARTIST_DATA.map(a => ({ ...a, dist: Math.abs((a.low + a.high) / 2 - (low + high) / 2) + Math.abs(a.low - low) * 0.5 }))
     .sort((x, y) => x.dist - y.dist).slice(0, 6).forEach(a => {
       const pct = Math.max(0, Math.round((Math.min(a.high, high) - Math.max(a.low, low)) / (a.high - a.low) * 100));
@@ -2024,7 +2175,7 @@ function mainLoop(now){
         showBigNote(user.midi);
         $('hzReadout').textContent = user.freq.toFixed(1) + ' Hz (you)';
         const exp = songPlaying ? noteAt(t - latencySongSec()) : null;
-        if(exp && !exp.uncertain){ const diff = user.midi - (exp.note + keyShift); setNeedle(diff * 100); statusEl.textContent = statusForDiff(diff); }
+        if(exp && !exp.uncertain){ const diff = user.midi - tgt(exp.note); setNeedle(diff * 100); statusEl.textContent = statusForDiff(diff); }
         else if(song){ const diff = user.midi - song.midi; setNeedle(diff * 100); statusEl.textContent = statusForDiff(diff); }
         else setNeedle((user.midi - u.rounded) * 100);
         if(songPlaying && !comparing){
@@ -2038,8 +2189,8 @@ function mainLoop(now){
     if(songPlaying){
       updateUpcoming(t);
       const now2 = noteAt(t);
-      setLiveKey(now2 ? now2.note + keyShift : null, 'song-live', 'song');
-      if(now2) scrollPianoTo(now2.note + keyShift);
+      setLiveKey(now2 ? tgt(now2.note) : null, 'song-live', 'song');
+      if(now2) scrollPianoTo(tgt(now2.note));
       if($('mapPanel').classList.contains('open') && noteMap.length){
         const idx = indexAt(t);
         if(idx !== lastPlayRow){
@@ -2076,7 +2227,22 @@ function mainLoop(now){
 // =====================================================================
 readColors();
 updateKeySpeedUI();
+updateSexUI();
 selectNote(51, { play: false });
+setMode('range');
+(function showSavedRange(){
+  const r = LS.get(RANGE_KEY, null);
+  if(!r) return;
+  if(r.sex){
+    renderRangeResults(r.low, r.high, r.sex, r.ts);
+    $('rangeStepTitle').textContent = 'Your saved range';
+    $('rangeStepBody').textContent = 'Run the test again any time to update it. Range shifts with warm-up and fatigue.';
+    $('rangeActionBtn').textContent = 'Run test again';
+    rangeStage = 3;
+  } else {
+    $('rangeStepBody').textContent = 'Choose Male or Female to see your voice type for your saved range (' + midiLabel(r.low) + '–' + midiLabel(r.high) + ').';
+  }
+})();
 requestAnimationFrame(mainLoop);
 </script>
 </body>
