@@ -177,6 +177,25 @@
   .vaxis{ position:relative; height:14px; }
   .vaxis span{ position:absolute; transform:translateX(-50%); font-family:var(--mono); font-size:10px; color:var(--text-dim); }
 
+  .visually-hidden{ position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; pointer-events:none; }
+  label.t-btn{ display:inline-block; }
+  .ana-timer{ text-align:center; font-family:var(--mono); font-size:13px; color:var(--red); min-height:18px; margin-top:10px; }
+  .ana-graph-wrap{ position:relative; overflow-x:auto; overflow-y:hidden; border-radius:10px; background:var(--panel-2); -webkit-overflow-scrolling:touch; }
+  #anaGraph{ display:block; height:220px; cursor:pointer; }
+  .ana-playhead{ position:absolute; top:0; bottom:0; width:2px; background:var(--text); opacity:.8; left:0; pointer-events:none; display:none; }
+  .insight{ font-size:13px; line-height:1.5; padding:7px 0 7px 14px; border-bottom:1px solid #1c2438; position:relative; }
+  .insight:last-child{ border-bottom:none; }
+  .insight::before{ content:''; position:absolute; left:0; top:14px; width:6px; height:6px; border-radius:50%; background:var(--blue); }
+  .insight.good::before{ background:var(--green); }
+  .insight.warn::before{ background:var(--amber); }
+  .insight.bad::before{ background:var(--red); }
+  .ana-row{ display:grid; grid-template-columns:44px 46px 1fr auto auto; gap:8px; align-items:center; padding:7px 0; border-bottom:1px solid #1c2438; font-size:13px; }
+  .ana-off{ font-family:var(--mono); font-size:12px; }
+  .ana-desc{ font-size:11px; color:var(--text-dim); }
+  .ana-row.playhead{ background:rgba(61,139,253,.10); }
+  body.mode-analyze #scorePanel, body.mode-analyze #histPanel, body.mode-analyze #mapPanel, body.mode-analyze #resultPanel{ display:none !important; }
+  body:not(.mode-analyze) #anaPanel{ display:none !important; }
+
   /* Panels */
   .panel{ display:none; }
   .result-head{ display:flex; justify-content:space-between; align-items:flex-end; padding-bottom:12px; border-bottom:1px solid var(--line); margin-bottom:12px; gap:12px; }
@@ -263,6 +282,8 @@
 
   @media (max-width:480px){
     body{ padding:18px 12px 40px; }
+    .mode-toggle{ gap:4px; }
+    .mode-btn{ font-size:12px; padding:10px 2px; }
     .card{ padding:16px; }
     .note-name{ font-size:70px; }
     .setting-label{ width:100%; }
@@ -276,7 +297,7 @@
   <header>
     <div class="kicker">Vocal reference tool</div>
     <h1>Sing Each Note</h1>
-    <p>Find your range and voice type, then hear any note, test your pitch, and practise songs on a live pitch trail in the key that suits you.</p>
+    <p>Find your range and voice type, practise songs on a live pitch trail in the key that suits you, and record yourself to see exactly where you go off.</p>
   </header>
 
   <div class="mode-toggle">
@@ -284,6 +305,7 @@
     <button class="mode-btn" id="modeHear">Reference</button>
     <button class="mode-btn" id="modeMic">Test note</button>
     <button class="mode-btn" id="modeSong">With song</button>
+    <button class="mode-btn" id="modeAnalyze">Analyze</button>
   </div>
 
   <div class="card" id="tuner">
@@ -414,6 +436,20 @@
       </div>
     </div>
 
+    <!-- Analyze mode -->
+    <div id="analyzeControls" style="display:none;">
+      <div class="section">
+        <div class="btn-row">
+          <button class="t-btn danger" id="anaRecBtn">Record yourself</button>
+          <label class="t-btn" for="anaFile">Upload a recording</label>
+          <input type="file" id="anaFile" class="visually-hidden" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.webm">
+          <button class="t-btn" id="anaLastTake" style="display:none;">Analyze last song take</button>
+        </div>
+        <div class="ana-timer" id="anaTimer"></div>
+        <div class="hint" style="text-align:center;margin:8px 0 0;">Sing anything: a song, scales, the phrase you are stuck on. Use headphones if a backing track is playing. Nothing leaves your device.</div>
+      </div>
+    </div>
+
     <!-- Range mode -->
     <div id="rangeControls" style="display:none;">
       <div class="section">
@@ -441,6 +477,35 @@
     <div id="micControls" style="display:none;">
       <div class="mic-hint" id="micHint">Allow microphone access, then sing steadily. Use headphones with a song.</div>
       <button class="mic-btn" id="micBtn">Start listening</button>
+    </div>
+  </div>
+
+  <!-- Recording analysis -->
+  <div class="card panel" id="anaPanel">
+    <div class="result-head">
+      <div><div class="result-kicker" id="anaKicker">Recording analysis</div><div class="result-type" id="anaGrade">—</div></div>
+      <div class="result-range" id="anaSummary">—</div>
+    </div>
+    <div class="stats-row" id="anaStats"></div>
+    <div class="ana-graph-wrap" id="anaGraphWrap">
+      <canvas id="anaGraph"></canvas>
+      <div class="ana-playhead" id="anaPlayhead"></div>
+    </div>
+    <div class="trail-legend">
+      <span><i class="sw" style="background:var(--green)"></i>In tune (±20¢)</span>
+      <span><i class="sw" style="background:var(--amber)"></i>A bit off</span>
+      <span><i class="sw" style="background:var(--red)"></i>Off (35¢+)</span>
+      <span><i class="sw" style="background:var(--text-dim)"></i>Sliding</span>
+    </div>
+    <div class="btn-row" style="margin-top:12px;">
+      <button class="t-btn primary" id="anaPlayBtn">Play</button>
+      <button class="t-btn" id="anaDownload">Download recording</button>
+    </div>
+    <div class="hint" style="text-align:center;margin:8px 0 0;">Tap the graph to jump to that moment.</div>
+    <div class="match-section"><div class="match-title">What stands out</div><div id="anaInsights"></div></div>
+    <div class="match-section">
+      <div class="match-title">Notes you held · ¢ = cents off the true note (100¢ = one semitone)</div>
+      <div class="map-list" id="anaNotes"></div>
     </div>
   </div>
 
@@ -675,8 +740,8 @@ function decimate2(src, dst){
 const yieldTick = () => new Promise(r => setTimeout(r, 0));
 
 // Pitch track of a whole mono signal, one frame every 50 ms.
-async function analyzeFrames(data, sr, onProgress){
-  const win = 1024, hop = Math.round(sr * 0.05);
+async function analyzeFrames(data, sr, onProgress, hopSec){
+  const win = 1024, hop = Math.round(sr * (hopSec || 0.05));
   const total = Math.max(0, Math.floor((data.length - win) / hop));
   const out = [];
   let step = 0;
@@ -788,6 +853,76 @@ async function wsolaStretch(x, alpha, onProgress, isCancelled){
 }
 
 // Key that best fits a song range into a singer's range (penalises going over the top more).
+// ---- Analysis of a recording of yourself ----
+// raw: frames from analyzeFrames. Splits the take into held notes and measures,
+// per note, the average offset from the true note (cents), slow drift, and
+// vibrato (a 4-8 Hz wobble, which is a technique, so it is not counted as drift).
+function analyzeSinging(raw, hop){
+  const sm = medianSmooth(raw, 5);
+  const segs = [];
+  let cur = null;
+  sm.forEach((f, i) => {
+    const note = f.midi === null ? null : Math.round(f.midi);
+    if(note === null){ if(cur){ segs.push(cur); cur = null; } return; }
+    if(cur && cur.note === note) cur.endI = i;
+    else { if(cur) segs.push(cur); cur = { note, startI: i, endI: i }; }
+  });
+  if(cur) segs.push(cur);
+
+  const held = [];
+  const trim = Math.max(1, Math.round(0.06 / hop));      // skip the slide into and out of a note
+  const half = Math.max(1, Math.round(0.15 / hop));      // 0.3 s moving average
+  for(const sg of segs){
+    const dur = (sg.endI - sg.startI + 1) * hop;
+    if(dur < 0.25) continue;
+    const offs = [];
+    for(let i = sg.startI + trim; i <= sg.endI - trim; i++){
+      const m = raw[i].midi;
+      if(m !== null && Math.abs(m - sg.note) < 0.6) offs.push((m - sg.note) * 100);
+    }
+    if(offs.length < 4) continue;
+    const mean = offs.reduce((a, b) => a + b, 0) / offs.length;
+    const ma = offs.map((_, i) => {
+      let a = 0, c = 0;
+      for(let j = Math.max(0, i - half); j <= Math.min(offs.length - 1, i + half); j++){ a += offs[j]; c++; }
+      return a / c;
+    });
+    const maMean = ma.reduce((a, b) => a + b, 0) / ma.length;
+    const drift = Math.sqrt(ma.reduce((a, b) => a + (b - maMean) ** 2, 0) / ma.length);
+    const res = offs.map((o, i) => o - ma[i]);
+    const resRms = Math.sqrt(res.reduce((a, b) => a + b * b, 0) / res.length);
+    let crossings = 0;
+    for(let i = 1; i < res.length; i++) if((res[i - 1] < 0) !== (res[i] < 0)) crossings++;
+    const span = offs.length * hop, rate = crossings / 2 / span;
+    const vibrato = (span >= 0.5 && resRms >= 8 && rate >= 4 && rate <= 8) ? { rate, width: resRms * Math.SQRT2 } : null;
+    held.push({ note: sg.note, start: raw[sg.startI].t, end: raw[sg.endI].t, dur, offset: mean, drift, vibrato, offs });
+  }
+
+  const voiced = raw.filter(f => f.midi !== null).length;
+  const stats = { held: held.length, voicedPct: raw.length ? voiced / raw.length : 0, duration: raw.length * hop };
+  if(!held.length) return { held, stats };
+  const all = held.flatMap(h => h.offs).sort((a, b) => a - b);
+  const notes = held.map(h => h.note);
+  const lo = Math.min(...notes), hi = Math.max(...notes);
+  const band = (from, to) => {
+    const sel = held.filter(h => h.note >= from && h.note <= to).flatMap(h => h.offs);
+    return sel.length ? sel.reduce((a, b) => a + b, 0) / sel.length : null;
+  };
+  const third = (hi - lo) / 3;
+  Object.assign(stats, {
+    inTune: all.filter(o => Math.abs(o) <= 25).length / all.length,
+    tendency: all[Math.floor(all.length / 2)],
+    drift: held.reduce((a, h) => a + h.drift, 0) / held.length,
+    vibratoCount: held.filter(h => h.vibrato).length,
+    vibratoRate: (() => { const v = held.filter(h => h.vibrato); return v.length ? v.reduce((a, h) => a + h.vibrato.rate, 0) / v.length : null; })(),
+    lo, hi,
+    longest: held.reduce((a, h) => h.dur > a.dur ? h : a, held[0]),
+    highOffset: hi - lo >= 4 ? band(hi - third, hi) : null,
+    lowOffset: hi - lo >= 4 ? band(lo, lo + third) : null
+  });
+  return { held, stats };
+}
+
 // Best way to fit a song's range into a singer's range, as a total move T in
 // semitones. If some move fits completely, take the smallest one (going over the
 // top counts double). If the song is wider than the singer, centre it instead of
@@ -1016,7 +1151,7 @@ async function buildNoteMap(){
   $('mapList').textContent = '';
   $('mapLegend').textContent = '';
   const sub = $('mapSub');
-  sub.textContent = 'Analysing the vocal line… ';
+  sub.textContent = 'Analyzing the vocal line… ';
   const prog = document.createElement('span'); prog.className = 'map-progress'; prog.textContent = '0%';
   sub.appendChild(prog);
   statusEl.textContent = 'Building the note map…';
@@ -1673,6 +1808,7 @@ async function finishTake(){
   clearTake();
   take = { ...meta, blob, buffer, trace, url: URL.createObjectURL(blob) };
   $('takeRow').style.display = 'block';
+  $('anaLastTake').style.display = currentMode === 'analyze' ? 'inline-block' : 'none';
   $('takeInfo').textContent = 'Last take: ' + fmtTime(meta.startOrig) + ' – ' + fmtTime(meta.startOrig + buffer.duration * meta.speed) +
     ' · ' + keyShort(meta.shift) + ' · ' + Math.round(meta.speed * 100) + '% speed';
   statusEl.textContent = 'Take saved — it is drawn in amber on the trail';
@@ -2065,9 +2201,14 @@ let micStream = null, micAnalyser = null, listening = false;
 const micBtn = $('micBtn');
 micBtn.addEventListener('click', async () => {
   if(listening){ stopListening(); return; }
+  await startListening();
+});
+async function startListening(){
+  if(listening) return true;
   if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
     $('micHint').textContent = 'Microphone needs https or localhost. Open the tool from a secure address.';
-    return;
+    statusEl.textContent = 'Microphone needs https or localhost';
+    return false;
   }
   try{
     const ctx = ensureAudioCtx();
@@ -2079,10 +2220,13 @@ micBtn.addEventListener('click', async () => {
     listening = true;
     micBtn.textContent = 'Stop listening'; micBtn.classList.add('listening');
     $('micHint').textContent = 'Listening… sing a steady note.';
+    return true;
   }catch(err){
     $('micHint').textContent = 'Microphone unavailable: ' + (err.message || err.name);
+    statusEl.textContent = 'Microphone unavailable: ' + (err.message || err.name);
+    return false;
   }
-});
+}
 function stopListening(){
   if(scoring) endScoredRun(true);
   if(recording) stopRecording();
@@ -2105,15 +2249,324 @@ function readUserMidi(){ return (listening && micAnalyser) ? readPitch(micAnalys
 function readSongMidi(){ return (songPlaying && songAnalyser) ? readPitch(songAnalyser, bufs.song, bufs.songD) : null; }
 
 // =====================================================================
+// Analyze: record or load a take of yourself and break it down
+// =====================================================================
+const ANA_HOP = 0.025;
+let anaRec = null, anaChunks = [], anaRecording = false, anaRecStart = 0, anaStartedMic = false, anaMime = '';
+let ana = null;                 // { buffer, raw, result, name, blob, url }
+let anaSource = null, anaPlaying = false, anaStartCtx = 0, anaOffset = 0, anaPxPerSec = 60, anaLastRow = -1;
+
+$('anaRecBtn').addEventListener('click', async () => {
+  if(anaRecording){ stopAnaRecording(); return; }
+  if(typeof MediaRecorder === 'undefined'){ statusEl.textContent = 'This browser cannot record audio. Upload a recording instead.'; return; }
+  await ensureAudioCtx().resume();
+  const wasListening = listening;
+  if(!(await startListening())) return;
+  anaStartedMic = !wasListening;
+  stopAnaPlayback();
+  anaMime = pickMime();
+  try{ anaRec = anaMime ? new MediaRecorder(micStream, { mimeType: anaMime }) : new MediaRecorder(micStream); }
+  catch(e){ statusEl.textContent = 'Could not start recording in this browser'; return; }
+  anaMime = anaRec.mimeType || anaMime || 'audio/webm';
+  anaChunks = [];
+  anaRec.ondataavailable = e => { if(e.data && e.data.size) anaChunks.push(e.data); };
+  anaRec.onstop = async () => {
+    const blob = new Blob(anaChunks, { type: anaMime });
+    if(anaStartedMic){ stopListening(); anaStartedMic = false; }
+    const now = new Date(), p2 = n => String(n).padStart(2, '0');
+    const name = 'Recording ' + now.toLocaleTimeString(undefined, { hour:'2-digit', minute:'2-digit' });
+    const fileBase = 'recording ' + now.getFullYear() + '-' + p2(now.getMonth() + 1) + '-' + p2(now.getDate()) + ' ' + p2(now.getHours()) + '-' + p2(now.getMinutes());
+    await analyzeBlob(blob, name, fileBase);
+  };
+  anaRec.start(250);
+  anaRecording = true;
+  anaRecStart = audioCtx.currentTime;
+  $('anaRecBtn').textContent = 'Stop and analyze';
+  $('anaRecBtn').classList.add('on');
+  statusEl.textContent = 'Recording — sing';
+});
+function stopAnaRecording(){
+  if(!anaRecording) return;
+  anaRecording = false;
+  try{ anaRec.stop(); }catch(e){}
+  $('anaRecBtn').textContent = 'Record yourself';
+  $('anaRecBtn').classList.remove('on');
+  $('anaTimer').textContent = '';
+}
+
+$('anaFile').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if(!file) return;
+  await ensureAudioCtx().resume();
+  await analyzeBlob(file, file.name, file.name.replace(/\.[^.]+$/, ''));
+  e.target.value = '';
+});
+$('anaLastTake').addEventListener('click', async () => {
+  if(!take) return;
+  await ensureAudioCtx().resume();
+  const base = songName.replace(/\.[^.]+$/, '');
+  await analyzeBuffer(take.buffer, 'Song take · ' + base, take.blob, take.mime, 'take - ' + base);
+});
+
+async function analyzeBlob(blob, name, fileBase){
+  stopAnaPlayback();
+  statusEl.textContent = 'Reading the recording…';
+  let buffer;
+  try{
+    const ab = await blob.arrayBuffer();
+    buffer = await new Promise((res, rej) => ensureAudioCtx().decodeAudioData(ab, res, rej));
+  }catch(e){
+    statusEl.textContent = 'Could not read that file. Try WAV, MP3 or M4A.';
+    return;
+  }
+  if(buffer.duration < 1){ statusEl.textContent = 'Recording too short to analyze'; return; }
+  await analyzeBuffer(buffer, name, blob, blob.type || anaMime, fileBase);
+}
+
+async function analyzeBuffer(buffer, name, blob, mime, fileBase){
+  stopAnaPlayback();
+  $('anaPanel').style.display = 'block';
+  $('anaGrade').textContent = 'Analyzing…';
+  $('anaSummary').textContent = '';
+  $('anaStats').textContent = ''; $('anaInsights').textContent = ''; $('anaNotes').textContent = '';
+  const mono = await toMono(buffer);
+  const raw = await analyzeFrames(mono.getChannelData(0), MONO_SR, p => {
+    $('anaGrade').textContent = 'Analyzing… ' + Math.round(p * 100) + '%';
+  }, ANA_HOP);
+  const result = analyzeSinging(raw, ANA_HOP);
+  if(ana && ana.url) URL.revokeObjectURL(ana.url);
+  ana = { buffer, raw, result, name, fileBase: fileBase || name, blob, mime: mime || 'audio/webm', url: blob ? URL.createObjectURL(blob) : null };
+  anaOffset = 0;
+  renderAnalysis();
+  statusEl.textContent = 'Analysis ready';
+}
+
+function centsText(c){ const r = Math.round(c); return (r > 0 ? '+' : r < 0 ? '−' : '±') + Math.abs(r) + '¢'; }
+function offColor(c){ const a = Math.abs(c); return a <= 20 ? 'var(--green)' : a <= 35 ? 'var(--amber)' : 'var(--red)'; }
+
+function renderAnalysis(){
+  const { result, name, buffer } = ana;
+  const S = result.stats;
+  $('anaKicker').textContent = name;
+  $('anaDownload').style.display = ana.url ? 'inline-block' : 'none';
+  const summary = $('anaSummary');
+  summary.textContent = fmtTime(buffer.duration);
+  const sub = document.createElement('span'); sub.style.cssText = 'display:block;color:var(--text-dim)';
+  sub.textContent = Math.round(S.voicedPct * 100) + '% singing';
+  summary.appendChild(sub);
+
+  const stats = $('anaStats'); stats.textContent = '';
+  const stat = (label, value, color) => {
+    const d = document.createElement('div'); d.className = 'stat';
+    const l = document.createElement('span'); l.className = 'label'; l.textContent = label;
+    const v = document.createElement('span'); v.className = 'value'; v.textContent = value;
+    if(color) v.style.color = color;
+    d.append(l, v); stats.appendChild(d);
+  };
+
+  const insights = $('anaInsights'); insights.textContent = '';
+  const say = (txt, kind) => { const d = document.createElement('div'); d.className = 'insight' + (kind ? ' ' + kind : ''); d.textContent = txt; insights.appendChild(d); };
+
+  if(!result.held.length){
+    $('anaGrade').textContent = 'No held notes found';
+    say('Nothing was held long enough to measure. Sing a little louder or closer to the mic, and hold notes for at least a quarter of a second.', 'warn');
+    drawAnaGraph();
+    return;
+  }
+
+  const inTune = Math.round(S.inTune * 100);
+  $('anaGrade').textContent = inTune >= 85 ? 'Very in tune' : inTune >= 70 ? 'Mostly in tune' : inTune >= 55 ? 'Getting there' : 'Pitch needs work';
+  stat('In tune', inTune + '%', inTune >= 85 ? 'var(--green)' : inTune >= 70 ? 'var(--cyan)' : inTune >= 55 ? 'var(--amber)' : 'var(--red)');
+  stat('Tendency', centsText(S.tendency));
+  stat('Steadiness', S.drift < 6 ? 'Steady' : S.drift < 12 ? 'Fair' : 'Wobbly');
+  stat('Range used', midiLabel(S.lo) + '–' + midiLabel(S.hi));
+  stat('Longest note', midiLabel(S.longest.note) + ' ' + S.longest.dur.toFixed(1) + 's');
+
+  // what stands out
+  if(Math.abs(S.tendency) <= 8) say('Your pitch centre is right on: on average you land within ' + Math.max(1, Math.round(Math.abs(S.tendency))) + '¢ of the true notes.', 'good');
+  else say('You tend to sing ' + (S.tendency > 0 ? 'sharp' : 'flat') + ' (' + centsText(S.tendency) + ' on average). Aim slightly ' + (S.tendency > 0 ? 'lower' : 'higher') + ' than feels natural.', Math.abs(S.tendency) > 20 ? 'bad' : 'warn');
+  if(S.highOffset !== null && S.lowOffset !== null && S.highOffset - S.lowOffset < -12){
+    say('Your high notes go flatter than your low ones (' + centsText(S.highOffset) + ' at the top vs ' + centsText(S.lowOffset) + ' at the bottom). Common when reaching: more breath support and a little less push usually helps.', 'warn');
+  } else if(S.highOffset !== null && S.lowOffset !== null && S.highOffset - S.lowOffset > 12){
+    say('Your high notes go sharper than your low ones (' + centsText(S.highOffset) + ' vs ' + centsText(S.lowOffset) + '), often a sign of pushing or tension up top.', 'warn');
+  }
+  const worst = result.held.filter(h => h.dur >= 0.3).sort((a, b) => Math.abs(b.offset) - Math.abs(a.offset))[0];
+  if(worst && Math.abs(worst.offset) > 25) say('Most off: ' + midiLabel(worst.note) + ' at ' + fmtTime(worst.start) + ' (' + centsText(worst.offset) + '). Jump to it in the list below.', 'bad');
+  if(S.drift >= 12) say('Some held notes drift while you hold them (about ' + Math.round(S.drift) + '¢). Practise holding one note against a reference tone.', 'warn');
+  if(S.vibratoCount) say('Vibrato on ' + S.vibratoCount + ' of ' + result.held.length + ' held notes, around ' + S.vibratoRate.toFixed(1) + ' Hz' + (S.vibratoRate < 4.5 ? ' (slow, can sound wobbly)' : S.vibratoRate > 7 ? ' (fast, can sound nervous)' : ', a natural rate') + '. Vibrato is not counted against you.', 'good');
+  const r = LS.get(RANGE_KEY, null);
+  if(r){
+    const above = [...new Set(result.held.filter(h => h.note > r.high).map(h => h.note))].sort((a, b) => a - b);
+    const below = [...new Set(result.held.filter(h => h.note < r.low).map(h => h.note))].sort((a, b) => a - b);
+    if(above.length) say(above.length + ' note' + (above.length > 1 ? 's' : '') + ' went above your comfortable top (' + midiLabel(r.high) + '): ' + above.map(midiLabel).join(', ') + '. Check how those sound in the playback.', 'warn');
+    if(below.length) say(below.length + ' note' + (below.length > 1 ? 's' : '') + ' went below your comfortable bottom (' + midiLabel(r.low) + '): ' + below.map(midiLabel).join(', ') + '.', 'warn');
+    if(!above.length && !below.length) say('Everything stayed inside your comfortable range (' + midiLabel(r.low) + '–' + midiLabel(r.high) + ').', 'good');
+  } else {
+    say('Do the My range test to see whether any of this goes outside your comfortable range.');
+  }
+
+  // held notes list
+  const list = $('anaNotes');
+  result.held.forEach((h, i) => {
+    const row = document.createElement('div'); row.className = 'ana-row'; row.dataset.index = i;
+    const t = document.createElement('span'); t.className = 'map-time'; t.textContent = fmtTime(h.start);
+    const n = document.createElement('span'); n.className = 'map-note'; n.textContent = midiLabel(h.note);
+    const info = document.createElement('span');
+    const off = document.createElement('span'); off.className = 'ana-off'; off.style.color = offColor(h.offset); off.textContent = centsText(h.offset);
+    const desc = document.createElement('span'); desc.className = 'ana-desc';
+    desc.textContent = ' ' + h.dur.toFixed(1) + 's' + (h.vibrato ? ' · vibrato' : '') + (h.drift >= 12 ? ' · drifts' : '');
+    info.append(off, desc);
+    const hear = document.createElement('button'); hear.className = 'jump-btn'; hear.textContent = '♪';
+    hear.setAttribute('aria-label', 'Hear ' + midiLabel(h.note));
+    hear.addEventListener('click', () => playTone(h.note));
+    const go = document.createElement('button'); go.className = 'jump-btn'; go.textContent = 'Go';
+    go.addEventListener('click', () => startAnaPlayback(Math.max(0, h.start - 0.4)));
+    row.append(t, n, info, hear, go);
+    list.appendChild(row);
+  });
+  drawAnaGraph();
+}
+
+function drawAnaGraph(){
+  const cv = $('anaGraph'), wrap = $('anaGraphWrap');
+  const dur = ana.buffer.duration;
+  const avail = wrap.clientWidth || 600;
+  let width = Math.max(avail, dur * 60);
+  if(width > 12000) width = 12000;
+  anaPxPerSec = width / dur;
+  const H = 220, dpr = window.devicePixelRatio || 1;
+  cv.style.width = width + 'px';
+  cv.width = Math.round(width * dpr); cv.height = Math.round(H * dpr);
+  const c = cv.getContext('2d');
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, width, H);
+  const held = ana.result.held, raw = ana.raw;
+  const voicedNotes = raw.filter(f => f.midi !== null).map(f => f.midi);
+  let lo = held.length ? ana.result.stats.lo - 2 : (voicedNotes.length ? Math.floor(Math.min(...voicedNotes)) - 2 : 45);
+  let hi = held.length ? ana.result.stats.hi + 2 : (voicedNotes.length ? Math.ceil(Math.max(...voicedNotes)) + 2 : 64);
+  while(hi - lo < 12){ lo--; hi++; }
+  const rows = hi - lo + 1, rowH = H / rows;
+  const X = t => t * anaPxPerSec, Y = m => H - (m - lo + 0.5) * rowH;
+  c.font = '10px ' + getComputedStyle(document.body).fontFamily;
+  c.textBaseline = 'middle';
+  for(let m = lo; m <= hi; m++){
+    const name = NOTE_NAMES[((m % 12) + 12) % 12], sharp = name.length > 1;
+    const yy = H - (m - lo + 1) * rowH;
+    c.fillStyle = sharp ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.015)';
+    c.fillRect(0, yy, width, rowH);
+    if(name === 'C'){ c.fillStyle = 'rgba(255,255,255,0.08)'; c.fillRect(0, yy + rowH - 1, width, 1); }
+  }
+  // time ticks every 5 s
+  c.fillStyle = COLORS['text-dim'];
+  for(let t = 5; t < dur; t += 5){ c.fillRect(X(t), H - 6, 1, 6); c.fillText(fmtTime(t), X(t) + 3, H - 9); }
+  // held-note bars
+  held.forEach(h => {
+    roundRect(c, X(h.start), Y(h.note) - rowH * 0.36, Math.max(3, X(h.end) - X(h.start)), rowH * 0.72, 4);
+    c.fillStyle = 'rgba(91,200,245,0.14)'; c.fill();
+  });
+  // pitch trace, coloured by how close it is to the held note
+  const heldAt = new Int32Array(raw.length).fill(-1);
+  held.forEach((h, k) => { raw.forEach((f, i) => { if(f.t >= h.start && f.t <= h.end) heldAt[i] = k; }); });
+  c.lineWidth = 2.5; c.lineCap = 'round';
+  for(let i = 1; i < raw.length; i++){
+    const a = raw[i - 1], b = raw[i];
+    if(a.midi === null || b.midi === null || Math.abs(b.midi - a.midi) > 1.5) continue;
+    const k = heldAt[i];
+    let col = COLORS['text-dim'];
+    if(k >= 0){ const off = Math.abs(b.midi - held[k].note) * 100; col = off <= 20 ? COLORS.green : off <= 35 ? COLORS.amber : COLORS.red; }
+    c.strokeStyle = col;
+    c.beginPath(); c.moveTo(X(a.t), clamp(Y(a.midi), 2, H - 2)); c.lineTo(X(b.t), clamp(Y(b.midi), 2, H - 2)); c.stroke();
+  }
+  // note labels on the left edge of the visible area are drawn once at x=4
+  c.fillStyle = COLORS['text-dim'];
+  for(let m = lo; m <= hi; m++){
+    const name = NOTE_NAMES[((m % 12) + 12) % 12];
+    if(name.length === 1 && (rowH >= 11 || name === 'C')) c.fillText(midiLabel(m), 4, H - (m - lo + 0.5) * rowH);
+  }
+  moveAnaPlayhead(anaOffset);
+}
+
+$('anaGraph').addEventListener('click', e => {
+  if(!ana) return;
+  const rect = $('anaGraph').getBoundingClientRect();
+  const t = clamp((e.clientX - rect.left) / anaPxPerSec, 0, ana.buffer.duration - 0.05);
+  if(anaPlaying) startAnaPlayback(t);
+  else { anaOffset = t; moveAnaPlayhead(t); }
+});
+
+function anaTime(){ return anaPlaying ? anaOffset + (audioCtx.currentTime - anaStartCtx) : anaOffset; }
+function startAnaPlayback(t){
+  if(!ana) return;
+  const ctx = ensureAudioCtx();
+  stopAnaPlayback(true);
+  anaSource = ctx.createBufferSource();
+  anaSource.buffer = ana.buffer;
+  anaSource.connect(ctx.destination);
+  anaSource.onended = () => { if(anaPlaying){ anaOffset = 0; stopAnaPlayback(); moveAnaPlayhead(0); } };
+  anaStartCtx = ctx.currentTime + 0.02;
+  anaOffset = clamp(t, 0, ana.buffer.duration - 0.05);
+  anaSource.start(anaStartCtx, anaOffset);
+  anaPlaying = true;
+  $('anaPlayBtn').textContent = 'Pause';
+}
+function stopAnaPlayback(keepOffset){
+  if(anaSource){ anaSource.onended = null; try{ anaSource.stop(); }catch(e){} anaSource.disconnect(); anaSource = null; }
+  if(anaPlaying && keepOffset !== true) anaOffset = anaTime();
+  anaPlaying = false;
+  $('anaPlayBtn').textContent = 'Play';
+}
+$('anaPlayBtn').addEventListener('click', async () => {
+  if(!ana) return;
+  await ensureAudioCtx().resume();
+  if(anaPlaying){ anaOffset = anaTime(); stopAnaPlayback(true); }
+  else startAnaPlayback(anaOffset);
+});
+function moveAnaPlayhead(t){
+  const ph = $('anaPlayhead');
+  if(!ana){ ph.style.display = 'none'; return; }
+  ph.style.display = 'block';
+  const x = t * anaPxPerSec;
+  ph.style.left = x + 'px';
+  const wrap = $('anaGraphWrap');
+  if(anaPlaying && (x < wrap.scrollLeft + 20 || x > wrap.scrollLeft + wrap.clientWidth - 40)) wrap.scrollLeft = x - wrap.clientWidth * 0.25;
+  if(ana.result.held.length){
+    let idx = -1;
+    ana.result.held.forEach((h, i) => { if(t >= h.start && t <= h.end + 0.1) idx = i; });
+    if(idx !== anaLastRow){
+      document.querySelectorAll('.ana-row.playhead').forEach(r => r.classList.remove('playhead'));
+      const row = document.querySelector('.ana-row[data-index="' + idx + '"]');
+      if(row){
+        row.classList.add('playhead');
+        const list = $('anaNotes');
+        if(row.offsetTop < list.scrollTop || row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = row.offsetTop - list.clientHeight / 2;
+      }
+      anaLastRow = idx;
+    }
+  }
+}
+$('anaDownload').addEventListener('click', () => {
+  if(!ana || !ana.url) return;
+  const ext = ana.mime.includes('mp4') ? 'm4a' : ana.mime.includes('ogg') ? 'ogg' : ana.mime.includes('wav') ? 'wav' : ana.mime.includes('mpeg') ? 'mp3' : 'webm';
+  const base = ana.fileBase.replace(/[^\w\- ]+/g, '').replace(/\s+/g, ' ').trim() || 'recording';
+  const a = document.createElement('a');
+  a.href = ana.url; a.download = base + '.' + ext;
+  document.body.appendChild(a); a.click(); a.remove();
+});
+
+// =====================================================================
 // Modes
 // =====================================================================
-const MODES = { hear: $('modeHear'), mic: $('modeMic'), song: $('modeSong'), range: $('modeRange') };
+const MODES = { hear: $('modeHear'), mic: $('modeMic'), song: $('modeSong'), range: $('modeRange'), analyze: $('modeAnalyze') };
 function setMode(mode){
+  if(mode !== 'analyze'){ if(anaRecording) stopAnaRecording(); if(anaPlaying){ anaOffset = anaTime(); stopAnaPlayback(true); } }
   currentMode = mode;
+  document.body.className = 'mode-' + mode;
+  $('analyzeControls').style.display = mode === 'analyze' ? 'block' : 'none';
+  $('anaLastTake').style.display = take ? 'inline-block' : 'none';
   Object.entries(MODES).forEach(([k, b]) => b.classList.toggle('active', k === mode));
   const song = mode === 'song';
   $('tuner').classList.toggle('song-mode', song);
-  $('micControls').style.display = mode === 'hear' ? 'none' : 'block';
+  $('micControls').style.display = (mode === 'hear' || mode === 'analyze') ? 'none' : 'block';
   $('songControls').style.display = song ? 'block' : 'none';
   $('rangeControls').style.display = mode === 'range' ? 'block' : 'none';
   $('songInfoRow').style.display = song ? 'block' : 'none';
@@ -2132,6 +2585,10 @@ function setMode(mode){
     $('tunerLabel').textContent = 'Your voice vs. the song';
     statusEl.textContent = songBuffer ? 'Press Play, and Start listening to sing along' : 'Load your isolated vocal track to begin';
     requestAnimationFrame(() => { sizeTrail(); });
+  } else if(mode === 'analyze'){
+    $('tunerLabel').textContent = 'Analyze a recording';
+    statusEl.textContent = ana ? 'Analysis below — record again or upload another' : 'Record yourself or upload a recording';
+    if(ana) requestAnimationFrame(drawAnaGraph);
   } else {
     $('tunerLabel').textContent = 'Range test';
     statusEl.textContent = 'Press Start listening, then Start range test';
@@ -2159,6 +2616,20 @@ function mainLoop(now){
     setNeedle((user.midi - u.rounded) * 100);
     statusEl.textContent = selectedMidi !== null ? statusForDiff(user.midi - selectedMidi) : 'Pick a target note on the keyboard';
     setLiveKey(u.rounded, 'user-live', 'user');
+  } else if(currentMode === 'analyze'){
+    if(tick && user && anaRecording){
+      const u = midiToNoteName(user.midi);
+      showBigNote(user.midi);
+      $('hzReadout').textContent = user.freq.toFixed(1) + ' Hz (you)';
+      setNeedle((user.midi - u.rounded) * 100);
+      setLiveKey(u.rounded, 'user-live', 'user');
+    }
+    if(anaRecording){
+      const el = audioCtx.currentTime - anaRecStart;
+      $('anaTimer').textContent = '● Recording ' + fmtTime(el);
+      if(el > 600) stopAnaRecording();             // 10-minute cap
+    }
+    if(anaPlaying) moveAnaPlayhead(anaTime());
   } else if(currentMode === 'range' && tick && user){
     const u = midiToNoteName(user.midi);
     showBigNote(user.midi);
