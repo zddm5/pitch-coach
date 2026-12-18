@@ -969,7 +969,10 @@ function analyzeSinging(rawIn, hop, opts){
       if(h.shakyShare > 0.4){ h.suspect = 'sounds like more than one voice or background noise'; return; }
       // Far from your usual pitch AND alone up there: a real high section has other
       // notes near it, a stray sound does not.
-      const company = held.some(o => o !== h && Math.abs(o.note - h.note) <= 4);
+      // Fragments of the same note at the same moment (one sound split in two) do
+      // not count as company: it has to be a different note, or the same note sung again later.
+      const company = held.some(o => o !== h && Math.abs(o.note - h.note) <= 4 &&
+        (o.note !== h.note || Math.abs(o.start - h.start) > 3));
       if(Math.abs(h.note - med) > 12 && h.dur < 2 && !company){ h.suspect = 'far outside the rest of your singing'; return; }
       // A short note that leaps 10+ semitones away from the notes on BOTH sides and
       // straight back is a blip, not a melody. Real leaps are held, or lead somewhere.
@@ -2286,6 +2289,22 @@ function renderVoiceChart(low, high, cls, el, tess){
   axisRow.appendChild(axis); el.appendChild(axisRow);
 }
 
+// Singers ranked by how much of their range you can actually reach. Going above
+// your top costs double, like the song suggestions; their low end costs less.
+function matchSingers(low, high, n){
+  return ARTIST_DATA.map(a => {
+    const over = Math.max(0, a.high - high), under = Math.max(0, low - a.low);
+    const centreGap = Math.abs((a.low + a.high) / 2 - (low + high) / 2);
+    return { ...a, over, under, score: over * 2 + under + centreGap * 0.1 };
+  }).sort((x, y) => x.score - y.score).slice(0, n).map(a => {
+    let cls, txt;
+    if(a.over === 0 && a.under <= 2){ cls = 'fit-good'; txt = 'within your range'; }
+    else if(a.over <= 2){ cls = 'fit-stretch'; txt = a.over ? 'goes ' + a.over + ' st above you' : 'goes lower than you'; }
+    else { cls = 'fit-hard'; txt = 'goes ' + a.over + ' st above you'; }
+    return matchRow(a.name, a.band + ' · ' + midiLabel(a.low) + '–' + midiLabel(a.high), cls, txt);
+  });
+}
+
 function matchRow(title, sub, fitCls, fitText){
   const row = document.createElement('div'); row.className = 'match-row';
   const n = document.createElement('span'); n.className = 'match-name'; n.textContent = title;
@@ -2318,12 +2337,8 @@ function renderMatches(low, high, sex){
     ae.appendChild(note);
     return;
   }
-  ARTIST_DATA.map(a => ({ ...a, dist: Math.abs((a.low + a.high) / 2 - (low + high) / 2) + Math.abs(a.low - low) * 0.5 }))
-    .sort((x, y) => x.dist - y.dist).slice(0, 6).forEach(a => {
-      const pct = Math.max(0, Math.round((Math.min(a.high, high) - Math.max(a.low, low)) / (a.high - a.low) * 100));
-      ae.appendChild(matchRow(a.name, a.band + ' · ' + midiLabel(a.low) + '–' + midiLabel(a.high),
-        pct >= 75 ? 'fit-good' : pct >= 45 ? 'fit-stretch' : 'fit-hard', pct + '% overlap'));
-    });
+  artistSection.querySelector('.match-title').textContent = 'Singers you can follow (their range fits inside yours)';
+  matchSingers(low, high, 6).forEach(row => ae.appendChild(row));
 }
 
 // =====================================================================
@@ -2605,11 +2620,11 @@ function renderAnaVoice(){
 
   if(voiceSex === 'male'){
     const title = document.createElement('div'); title.className = 'match-title'; title.style.marginTop = '12px';
-    title.textContent = 'Singers whose range is closest to what you used here';
+    const useTest = r && r.sex === 'male';
+    title.textContent = useTest ? 'Singers you can follow (based on your range test, ' + midiLabel(r.low) + '–' + midiLabel(r.high) + ')'
+                                : 'Singers whose range fits what you used here';
     body.appendChild(title);
-    ARTIST_DATA.map(a => ({ ...a, dist: Math.abs((a.low + a.high) / 2 - (S.tessLo + S.tessHi) / 2) + Math.abs(a.low - S.lo) * 0.5 }))
-      .sort((x, y) => x.dist - y.dist).slice(0, 3)
-      .forEach(a => body.appendChild(matchRow(a.name, a.band + ' · ' + midiLabel(a.low) + '–' + midiLabel(a.high), 'fit-stretch', 'similar')));
+    matchSingers(useTest ? r.low : S.lo, useTest ? r.high : S.hi, 3).forEach(row => body.appendChild(row));
   }
 }
 
