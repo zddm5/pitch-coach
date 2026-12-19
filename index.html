@@ -142,6 +142,13 @@
   .proc-status{ min-height:16px; font-size:12px; color:var(--amber); text-align:center; font-family:var(--mono); margin-top:4px; }
 
   .take-row{ display:none; margin-top:12px; background:var(--panel-2); border-radius:10px; padding:12px; }
+  .take-title{ font-family:var(--display); font-weight:600; font-size:15px; text-align:center; margin-bottom:4px; }
+  .take-row.empty .scrub-row, .take-row.empty .btn-row, .take-row.empty .balance{ opacity:.4; pointer-events:none; }
+  .take-probs{ margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }
+  .tp-row{ display:grid; grid-template-columns:40px 1fr auto auto; gap:8px; align-items:center; padding:7px 0; border-bottom:1px solid #1c2438; font-size:13px; }
+  .tp-row:last-child{ border-bottom:none; }
+  .tp-what{ font-size:12px; color:var(--text-dim); }
+  .tp-what b{ font-family:var(--mono); font-weight:500; color:var(--text); }
   .take-info{ font-size:12px; color:var(--text-dim); margin-bottom:10px; text-align:center; }
   .balance{ display:flex; align-items:center; gap:8px; font-size:11px; color:var(--text-dim); margin:10px 0 2px; }
 
@@ -439,7 +446,8 @@
             <button class="t-btn danger" id="recBtn">Record take</button>
           </div>
           <div class="take-row" id="takeRow">
-            <div class="take-info" id="takeInfo">Last take</div>
+            <div class="take-title">Your take</div>
+            <div class="take-info" id="takeInfo">No take yet. Press Record take or Start scored run and sing along; you can then play yourself back here and jump to the spots you missed.</div>
             <div class="scrub-row">
               <span class="scrub-time" id="takeCur">0:00</span>
               <input type="range" id="takeScrub" min="0" max="1000" value="0" step="1" aria-label="Position in your take">
@@ -458,6 +466,10 @@
               <span>Song</span>
               <input type="range" id="balance" min="0" max="100" value="50" aria-label="Song and take balance">
               <span>You</span>
+            </div>
+            <div class="take-probs" id="takeProbWrap" style="display:none;">
+              <div class="match-title" id="takeProbTitle">Problems in this take</div>
+              <div class="map-list" id="takeProblems"></div>
             </div>
           </div>
         </div>
@@ -1257,6 +1269,7 @@ $('songFile').addEventListener('change', async e => {
   $('totTime').textContent = fmtTime(songBuffer.duration);
   updateScrubUI(0);
   $('transport').style.display = 'block';
+  showEmptyTake();
 
   statusEl.textContent = 'Preparing audio…';
   const mono = await toMono(songBuffer);
@@ -1931,7 +1944,7 @@ function startRecording(){
   try{ mediaRec = mime ? new MediaRecorder(micStream, { mimeType: mime }) : new MediaRecorder(micStream); }
   catch(e){ return false; }
   recChunks = [];
-  recMeta = { startOrig: currentSongTime(), shift: currentSpec.shift, speed: currentSpec.speed,
+  recMeta = { startOrig: currentSongTime(), shift: currentSpec.shift, octave: octaveShift, speed: currentSpec.speed,
               latency: latencyMs / 1000, mime: mediaRec.mimeType || mime || 'audio/webm' };
   mediaRec.ondataavailable = e => { if(e.data && e.data.size) recChunks.push(e.data); };
   mediaRec.onstop = finishTake;
@@ -1983,6 +1996,8 @@ async function finishTake(){
   clearTake();
   take = { ...meta, blob, buffer, trace, url: URL.createObjectURL(blob) };
   $('takeRow').style.display = 'block';
+  $('takeRow').classList.remove('empty');
+  renderTakeProblems();
   soloOffset = 0; $('soloBtn').textContent = 'Play my take alone'; updateTakeUI(0);
   $('anaLastTake').style.display = currentMode === 'analyze' ? 'inline-block' : 'none';
   $('takeInfo').textContent = 'Last take: ' + fmtTime(meta.startOrig) + ' – ' + fmtTime(meta.startOrig + buffer.duration * meta.speed) +
@@ -1993,7 +2008,87 @@ function clearTake(){
   if(soloPlaying) stopSolo();
   if(take && take.url) URL.revokeObjectURL(take.url);
   take = null;
-  $('takeRow').style.display = 'none';
+  showEmptyTake();
+}
+function showEmptyTake(){
+  const row = $('takeRow');
+  row.style.display = songBuffer ? 'block' : 'none';
+  row.classList.add('empty');
+  $('takeInfo').textContent = 'No take yet. Press Record take or Start scored run and sing along; you can then play yourself back here and jump to the spots you missed.';
+  $('takeProbWrap').style.display = 'none';
+  soloOffset = 0; $('takeCur').textContent = '0:00'; $('takeTot').textContent = '0:00'; $('takeScrub').value = 0;
+  $('soloBtn').textContent = 'Play my take alone';
+}
+
+// Compare your take with the song, note by note: what the song sings there,
+// what you sang (median pitch over the note), and how far off that was.
+function takeProblems(tk){
+  const out = [];
+  if(!tk || !tk.trace.length || !noteMap.length) return { out, checked: 0 };
+  const t0 = tk.trace[0].t, t1 = tk.trace[tk.trace.length - 1].t;
+  let checked = 0, j = 0;
+  for(const s of noteMap){
+    if(s.uncertain || s.end < t0 || s.start > t1 || s.end - s.start < 0.2) continue;
+    const target = s.note + tk.shift + 12 * (tk.octave || 0);
+    while(j < tk.trace.length && tk.trace[j].t < s.start) j++;
+    const vals = [];
+    for(let k = j; k < tk.trace.length && tk.trace[k].t <= s.end; k++) vals.push(tk.trace[k].midi);
+    if(vals.length < 3) continue;                        // you were silent or breathing: not judged
+    checked++;
+    vals.sort((a, b) => a - b);
+    const sung = vals[Math.floor(vals.length / 2)], diff = sung - target, ad = Math.abs(diff);
+    if(ad <= 0.35) continue;
+    const mod = ad % 12, octave = ad >= 11.5 && (mod < 0.5 || mod > 11.5);
+    out.push({ t: s.start, target, sung, diff, octave });
+  }
+  return { out, checked };
+}
+function renderTakeProblems(){
+  const wrap = $('takeProbWrap'), list = $('takeProblems');
+  list.textContent = '';
+  if(!take || !noteMap.length){ wrap.style.display = 'none'; return; }
+  wrap.style.display = 'block';
+  const { out, checked } = takeProblems(take);
+  $('takeProbTitle').textContent = checked
+    ? 'Problems in this take · ' + (checked - out.length) + ' of ' + checked + ' notes on pitch'
+    : 'Problems in this take';
+  if(!checked){
+    const e = document.createElement('div'); e.className = 'empty';
+    e.textContent = 'Not enough singing picked up in this take to compare with the song.';
+    list.appendChild(e); return;
+  }
+  if(!out.length){
+    const e = document.createElement('div'); e.className = 'empty';
+    e.textContent = 'No problems: every note you sang was within 35¢ of the song.';
+    list.appendChild(e); return;
+  }
+  out.forEach(p => {
+    const row = document.createElement('div'); row.className = 'tp-row';
+    const tm = document.createElement('span'); tm.className = 'map-time'; tm.textContent = fmtTime(p.t);
+    const what = document.createElement('span'); what.className = 'tp-what';
+    const song = document.createElement('b'); song.textContent = midiLabel(p.target);
+    const you = document.createElement('b'); you.textContent = midiLabel(p.sung);
+    const desc = document.createElement('span');
+    let txt, col;
+    if(p.octave){ txt = 'right note, ' + (p.diff > 0 ? 'octave too high' : 'octave too low'); col = 'var(--cyan)'; }
+    else if(Math.abs(p.diff) < 1){ txt = Math.round(Math.abs(p.diff) * 100) + '¢ ' + (p.diff > 0 ? 'sharp' : 'flat'); col = Math.abs(p.diff) < 0.5 ? 'var(--amber)' : 'var(--red)'; }
+    else { const st = Math.round(Math.abs(p.diff)); txt = st + ' semitone' + (st > 1 ? 's' : '') + ' ' + (p.diff > 0 ? 'high' : 'low'); col = 'var(--red)'; }
+    desc.textContent = ' ' + txt; desc.style.color = col;
+    what.append('Song ', song, ' · you ', you, desc);
+    const bYou = document.createElement('button'); bYou.className = 'jump-btn'; bYou.textContent = '▶ You';
+    bYou.setAttribute('aria-label', 'Hear yourself at ' + fmtTime(p.t));
+    bYou.addEventListener('click', async () => { await ensureAudioCtx().resume(); startSoloAt(Math.max(0, (p.t - take.startOrig) / take.speed - 0.6)); });
+    const bSong = document.createElement('button'); bSong.className = 'jump-btn'; bSong.textContent = '▶ Song';
+    bSong.setAttribute('aria-label', 'Hear the song at ' + fmtTime(p.t));
+    bSong.addEventListener('click', async () => {
+      await ensureAudioCtx().resume();
+      if(loopA !== null && (p.t < loopA || (loopB !== null && p.t > loopB))){ loopA = loopB = null; updateLoopUI(); }
+      const at = Math.max(0, p.t - 1);
+      if(songPlaying && !comparing) seekTo(at); else startSongAt(at);
+    });
+    row.append(tm, what, bYou, bSong);
+    list.appendChild(row);
+  });
 }
 
 $('compareBtn').addEventListener('click', async () => {
