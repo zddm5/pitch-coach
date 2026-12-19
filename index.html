@@ -179,6 +179,7 @@
 
   .visually-hidden{ position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; pointer-events:none; }
   label.t-btn{ display:inline-block; }
+  @media (hover:none){ .key-hint{ display:none; } }
   .ana-timer{ text-align:center; font-family:var(--mono); font-size:13px; color:var(--red); min-height:18px; margin-top:10px; }
   .ana-graph-wrap{ position:relative; overflow-x:auto; overflow-y:hidden; border-radius:10px; background:var(--panel-2); -webkit-overflow-scrolling:touch; }
   #anaGraph{ display:block; height:220px; cursor:pointer; }
@@ -385,6 +386,7 @@
             <button class="t-btn" id="clearLoop">Clear loop</button>
           </div>
           <div class="loop-row" id="loopRow"><span>Looping</span><span class="badge" id="loopBadge">A — B</span></div>
+          <div class="hint key-hint" style="text-align:center;margin:8px 0 0;">Keyboard: Space plays and pauses · Esc stops everything</div>
         </div>
 
         <div class="section">
@@ -434,7 +436,8 @@
           <div class="take-row" id="takeRow">
             <div class="take-info" id="takeInfo">Last take</div>
             <div class="btn-row">
-              <button class="t-btn primary" id="compareBtn">Play take vs song</button>
+              <button class="t-btn primary" id="soloBtn">Play my take alone</button>
+              <button class="t-btn" id="compareBtn">Play take vs song</button>
               <button class="t-btn" id="downloadTake">Download take</button>
             </div>
             <div class="balance">
@@ -512,7 +515,7 @@
       <button class="t-btn primary" id="anaPlayBtn">Play</button>
       <button class="t-btn" id="anaDownload">Download recording</button>
     </div>
-    <div class="hint" style="text-align:center;margin:8px 0 0;">Tap the graph to jump to that moment.</div>
+    <div class="hint" style="text-align:center;margin:8px 0 0;">Tap the graph to jump to that moment. <span class="key-hint">Space plays and pauses.</span></div>
     <div class="match-section"><div class="match-title">What stands out</div><div id="anaInsights"></div></div>
     <div class="match-section" id="anaVoice">
       <div class="match-title">Voice type in this recording</div>
@@ -1437,6 +1440,7 @@ function stopSongNode(){
 
 function startSongAt(t){
   if(!currentSpec || processing) return;
+  if(soloPlaying) stopSolo();
   const ctx = ensureAudioCtx();
   const keepComparing = comparing;
   stopSongNode();
@@ -1946,6 +1950,7 @@ async function finishTake(){
   statusEl.textContent = 'Take saved — it is drawn in amber on the trail';
 }
 function clearTake(){
+  if(soloPlaying) stopSolo();
   if(take && take.url) URL.revokeObjectURL(take.url);
   take = null;
   $('takeRow').style.display = 'none';
@@ -1969,6 +1974,32 @@ $('compareBtn').addEventListener('click', async () => {
   startSongAt(take.startOrig);
   statusEl.textContent = 'Playing your take against the song';
 });
+// Your take on its own, so you can hear yourself without the song.
+let soloSource = null, soloPlaying = false;
+function stopSolo(){
+  if(soloSource){ soloSource.onended = null; try{ soloSource.stop(); }catch(e){} soloSource.disconnect(); soloSource = null; }
+  if(soloPlaying) statusEl.textContent = 'Stopped';
+  soloPlaying = false;
+  $('soloBtn').textContent = 'Play my take alone';
+}
+$('soloBtn').addEventListener('click', async () => {
+  if(!take) return;
+  if(soloPlaying){ stopSolo(); return; }
+  await ensureAudioCtx().resume();
+  if(scoring) endScoredRun(true);
+  if(recording) stopRecording();
+  if(songPlaying){ songOffset = currentSongTime(); stopSongNode(); }
+  const ctx = ensureAudioCtx();
+  soloSource = ctx.createBufferSource();
+  soloSource.buffer = take.buffer;
+  soloSource.connect(ctx.destination);
+  soloSource.onended = () => { soloSource = null; soloPlaying = false; $('soloBtn').textContent = 'Play my take alone'; statusEl.textContent = 'Take finished'; };
+  soloSource.start(ctx.currentTime + 0.02, Math.min(take.latency, take.buffer.duration - 0.01));
+  soloPlaying = true;
+  $('soloBtn').textContent = 'Stop';
+  statusEl.textContent = 'Playing your take on its own';
+});
+
 function applyBalance(){
   const b = $('balance').value / 100;
   if(songGain) songGain.gain.value = Math.cos(b * Math.PI / 2);
@@ -2831,6 +2862,8 @@ $('anaGraph').addEventListener('click', e => {
 function anaTime(){ return anaPlaying ? anaOffset + (audioCtx.currentTime - anaStartCtx) : anaOffset; }
 function startAnaPlayback(t){
   if(!ana) return;
+  if(soloPlaying) stopSolo();
+  if(songPlaying){ songOffset = currentSongTime(); stopSongNode(); }
   const ctx = ensureAudioCtx();
   stopAnaPlayback(true);
   anaSource = ctx.createBufferSource();
@@ -2888,10 +2921,43 @@ $('anaDownload').addEventListener('click', () => {
 });
 
 // =====================================================================
+// Keyboard: Space plays and pauses whatever the current tab plays, Esc stops
+// =====================================================================
+function stopEverything(){
+  if(anaRecording) stopAnaRecording();
+  if(scoring) endScoredRun(true);
+  if(recording) stopRecording();
+  if(soloPlaying) stopSolo();
+  if(songPlaying){ songOffset = currentSongTime(); stopSongNode(); }
+  if(anaPlaying){ anaOffset = anaTime(); stopAnaPlayback(true); }
+}
+document.addEventListener('keydown', e => {
+  if(e.ctrlKey || e.metaKey || e.altKey) return;
+  const tg = e.target, tag = tg && tg.tagName;
+  if(tg && (tg.isContentEditable || tag === 'TEXTAREA' || tag === 'SELECT' ||
+     (tag === 'INPUT' && !['range', 'button', 'file', 'checkbox', 'radio'].includes(tg.type)))) return;
+  if(e.key === 'Escape'){ stopEverything(); return; }
+  if(e.code !== 'Space' && e.key !== ' ') return;
+  e.preventDefault();                 // stop the page scrolling and a focused button clicking twice
+  if(e.repeat) return;
+  if(currentMode === 'song'){
+    if(soloPlaying) stopSolo();
+    else if(comparing) $('compareBtn').click();
+    else if(songBuffer && !processing) $('songPlayBtn').click();
+  } else if(currentMode === 'analyze'){
+    if(anaRecording) stopAnaRecording();
+    else if(ana) $('anaPlayBtn').click();
+  } else if(currentMode === 'hear' && selectedMidi !== null){
+    playTone(selectedMidi);
+  }
+});
+
+// =====================================================================
 // Modes
 // =====================================================================
 const MODES = { hear: $('modeHear'), mic: $('modeMic'), song: $('modeSong'), range: $('modeRange'), analyze: $('modeAnalyze') };
 function setMode(mode){
+  if(mode !== 'song' && soloPlaying) stopSolo();
   if(mode !== 'analyze'){ if(anaRecording) stopAnaRecording(); if(anaPlaying){ anaOffset = anaTime(); stopAnaPlayback(true); } }
   currentMode = mode;
   document.body.className = 'mode-' + mode;
