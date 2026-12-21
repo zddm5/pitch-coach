@@ -1791,8 +1791,8 @@ scoreBtn.addEventListener('click', async () => {
   if(scoring){ endScoredRun(true); return; }
   if(!songBuffer){ statusEl.textContent = 'Load a vocal track first'; return; }
   if(!noteMap.length){ statusEl.textContent = 'Note map is still building — wait a moment'; return; }
-  if(!listening){ statusEl.textContent = 'Press Start listening first'; return; }
   await ensureAudioCtx().resume();
+  if(!(await startListening())) return;              // turns the mic on if it is off
   scoreData = { score:0, streak:0, best:0, perfect:0, close:0, octave:0, off:0, missed:0, frames:0, byNote:{}, lastWall:-1,
                 section: (loopA !== null && loopB !== null) ? [loopA, loopB] : null };
   scoring = true;
@@ -1972,9 +1972,9 @@ function updateRecUI(){
 $('recBtn').addEventListener('click', async () => {
   if(recording){ stopRecording(); return; }
   if(!songBuffer){ statusEl.textContent = 'Load a vocal track first'; return; }
-  if(!listening){ statusEl.textContent = 'Press Start listening first'; return; }
   if(typeof MediaRecorder === 'undefined'){ statusEl.textContent = 'This browser cannot record audio'; return; }
   await ensureAudioCtx().resume();
+  if(!(await startListening())) return;
   if(!songPlaying) startSongAt(songOffset);
   if(startRecording()) statusEl.textContent = 'Recording — sing along';
 });
@@ -2434,7 +2434,7 @@ function setVoiceSex(sx){
     renderRangeResults(r.low, r.high, voiceSex, r.ts);
   }
   if(ana) renderAnaVoice();
-  if(currentMode === 'range' && !listening) statusEl.textContent = 'Press Start listening, then Start range test';
+  if(currentMode === 'range' && !listening) statusEl.textContent = 'Press Start range test';
 }
 document.querySelectorAll('#sexSeg button').forEach(b => b.addEventListener('click', () => setVoiceSex(b.dataset.sex)));
 
@@ -2445,10 +2445,15 @@ let rangeStage = 0, capLow = null, capHigh = null;
 const HOLD_SECONDS = 0.4, HOLD_GAP = 0.2, HOLD_WOBBLE = 0.75;
 let holdVals = [], holdStart = 0, holdLast = 0;
 
-$('rangeActionBtn').addEventListener('click', () => {
+let rangeStartedMic = false;
+$('rangeActionBtn').addEventListener('click', async () => {
   if(!voiceSex){ statusEl.textContent = 'Choose Male or Female first'; return; }
-  if(!listening){ statusEl.textContent = 'Press Start listening first, then run the test'; return; }
   if(rangeStage === 0 || rangeStage === 3){
+    await ensureAudioCtx().resume();
+    const was = listening;
+    if(!(await startListening())) return;            // the test turns the mic on itself
+    rangeStartedMic = !was;
+    statusEl.textContent = 'Listening — sing your lowest comfortable note';
     rangeStage = 1; capLow = capHigh = null; holdVals = [];
     $('capturedRow').style.display = 'flex'; $('holdMeter').style.display = 'block'; $('resultPanel').style.display = 'none';
     $('capLow').textContent = '—'; $('capHigh').textContent = '—';
@@ -2464,7 +2469,9 @@ $('rangeActionBtn').addEventListener('click', () => {
     finishRangeTest();
   }
 });
+function releaseRangeMic(){ if(rangeStartedMic && listening){ stopListening(); } rangeStartedMic = false; }
 $('rangeResetBtn').addEventListener('click', () => {
+  releaseRangeMic();
   rangeStage = 0; capLow = capHigh = null;
   $('capturedRow').style.display = 'none'; $('holdMeter').style.display = 'none'; $('holdFill').style.width = '0%';
   $('resultPanel').style.display = 'none';
@@ -2491,11 +2498,12 @@ function handleRangeCapture(midi){
 }
 function finishRangeTest(){
   rangeStage = 3;
+  releaseRangeMic();
   $('holdMeter').style.display = 'none';
   $('rangeActionBtn').textContent = 'Run test again';
   if(capLow === null || capHigh === null || capHigh <= capLow){
     $('rangeStepTitle').textContent = 'Not enough captured';
-    $('rangeStepBody').textContent = 'Hold each note steadily for about a second so it registers, then try again.';
+    $('rangeStepBody').textContent = 'Hold each note steadily for about half a second so it registers, then try again.';
     return;
   }
   const ts = Date.now();
@@ -2677,8 +2685,9 @@ function stopListening(){
   if(recording) stopRecording();
   listening = false;
   if(micStream){ micStream.getTracks().forEach(t => t.stop()); micStream = null; }
-  micBtn.textContent = 'Start listening'; micBtn.classList.remove('listening');
-  $('micHint').textContent = 'Allow microphone access, then sing steadily. Use headphones with a song.';
+  micBtn.classList.remove('listening');
+  micBtn.textContent = currentMode === 'song' ? 'Mic on: sing along without recording' : 'Start listening';
+  $('micHint').textContent = currentMode === 'song' ? 'Start scored run and Record take turn the mic on for you. Use headphones.' : 'Allow microphone access, then sing steadily.';
   resetNeedle();
   setLiveKey(null, 'user-live', 'user');
 }
@@ -3228,7 +3237,12 @@ function setMode(mode){
   Object.entries(MODES).forEach(([k, b]) => b.classList.toggle('active', k === mode));
   const song = mode === 'song';
   $('tuner').classList.toggle('song-mode', song);
-  $('micControls').style.display = (mode === 'hear' || mode === 'analyze') ? 'none' : 'block';
+  $('micControls').style.display = (mode === 'hear' || mode === 'analyze' || mode === 'range') ? 'none' : 'block';
+  if(mode !== 'range' && rangeStage !== 0 && rangeStage !== 3){ $('rangeResetBtn').click(); }
+  if(!listening){
+    micBtn.textContent = song ? 'Mic on: sing along without recording' : 'Start listening';
+    $('micHint').textContent = song ? 'Start scored run and Record take turn the mic on for you. Use headphones.' : 'Allow microphone access, then sing steadily.';
+  }
   $('songControls').style.display = song ? 'block' : 'none';
   $('rangeControls').style.display = mode === 'range' ? 'block' : 'none';
   $('songInfoRow').style.display = song ? 'block' : 'none';
@@ -3245,7 +3259,7 @@ function setMode(mode){
     statusEl.textContent = 'Press Start listening and sing the selected note';
   } else if(song){
     $('tunerLabel').textContent = 'Your voice vs. the song';
-    statusEl.textContent = songBuffer ? 'Press Play, and Start listening to sing along' : 'Load your isolated vocal track to begin';
+    statusEl.textContent = songBuffer ? 'Press Start scored run or Record take and sing along' : 'Load your isolated vocal track to begin';
     requestAnimationFrame(() => { sizeTrail(); });
   } else if(mode === 'analyze'){
     $('tunerLabel').textContent = 'Analyze a recording';
@@ -3253,7 +3267,7 @@ function setMode(mode){
     if(ana) requestAnimationFrame(drawAnaGraph);
   } else {
     $('tunerLabel').textContent = 'Range test';
-    statusEl.textContent = 'Press Start listening, then Start range test';
+    statusEl.textContent = voiceSex ? 'Press Start range test' : 'Choose Male or Female, then press Start range test';
   }
 }
 Object.entries(MODES).forEach(([k, b]) => b.addEventListener('click', () => setMode(k)));
