@@ -2327,7 +2327,33 @@ const SONG_DATA = [
   { title:'Should I Stay or Should I Go', artist:'The Clash', low:47, high:66 },
   { title:'Basket Case', artist:'Green Day', low:47, high:67 },
   { title:'In Bloom', artist:'Nirvana', low:43, high:62 },
-  { title:'Chelsea Dagger', artist:'The Fratellis', low:48, high:67 }
+  { title:'Chelsea Dagger', artist:'The Fratellis', low:48, high:67 },
+  // Female vocalists. Like the songs above, these are approximate ranges of the
+  // recorded vocal line; the note map of an actual vocal track is the real check.
+  { title:'Ode to My Family', artist:'The Cranberries', low:53, high:72 },
+  { title:'Linger', artist:'The Cranberries', low:55, high:74 },
+  { title:'Rolling in the Deep', artist:'Adele', low:55, high:75 },
+  { title:'Someone Like You', artist:'Adele', low:57, high:76 },
+  { title:'Back to Black', artist:'Amy Winehouse', low:53, high:72 },
+  { title:'Rehab', artist:'Amy Winehouse', low:55, high:72 },
+  { title:'Valerie', artist:'Amy Winehouse', low:55, high:74 },
+  { title:'Misery Business', artist:'Paramore', low:56, high:77 },
+  { title:'Still Into You', artist:'Paramore', low:57, high:77 },
+  { title:'Don\u2019t Speak', artist:'No Doubt', low:55, high:74 },
+  { title:'Just a Girl', artist:'No Doubt', low:57, high:76 },
+  { title:'You Oughta Know', artist:'Alanis Morissette', low:54, high:77 },
+  { title:'Ironic', artist:'Alanis Morissette', low:55, high:74 },
+  { title:'Dreams', artist:'Fleetwood Mac', low:57, high:72 },
+  { title:'Landslide', artist:'Fleetwood Mac', low:55, high:70 },
+  { title:'Call Me', artist:'Blondie', low:57, high:76 },
+  { title:'Heart of Glass', artist:'Blondie', low:60, high:76 },
+  { title:'I Love Rock \u2019n\u2019 Roll', artist:'Joan Jett & the Blackhearts', low:56, high:71 },
+  { title:'Bad Reputation', artist:'Joan Jett & the Blackhearts', low:55, high:69 },
+  { title:'Brass in Pocket', artist:'The Pretenders', low:55, high:72 },
+  { title:'Dog Days Are Over', artist:'Florence + the Machine', low:57, high:77 },
+  { title:'Maps', artist:'Yeah Yeah Yeahs', low:55, high:72 },
+  { title:'good 4 u', artist:'Olivia Rodrigo', low:55, high:74 },
+  { title:'drivers license', artist:'Olivia Rodrigo', low:53, high:74 }
 ];
 const ARTIST_DATA = [
   { name:'Julian Casablancas', band:'The Strokes', low:43, high:67 },
@@ -2344,8 +2370,23 @@ const ARTIST_DATA = [
   { name:'Alex Kapranos', band:'Franz Ferdinand', low:45, high:67 },
   { name:'Matt Bellamy', band:'Muse', low:47, high:79 },
   { name:'Billie Joe Armstrong', band:'Green Day', low:45, high:69 },
-  { name:'Ian Curtis', band:'Joy Division', low:38, high:60 }
+  { name:'Ian Curtis', band:'Joy Division', low:38, high:60 },
+  // Female vocalists (approximate ranges across their recordings)
+  { name:'Dolores O\u2019Riordan', band:'The Cranberries', low:52, high:79, sex:'female' },
+  { name:'Adele', band:'Adele', low:48, high:77, sex:'female' },
+  { name:'Amy Winehouse', band:'Amy Winehouse', low:50, high:74, sex:'female' },
+  { name:'Hayley Williams', band:'Paramore', low:55, high:81, sex:'female' },
+  { name:'Gwen Stefani', band:'No Doubt', low:55, high:77, sex:'female' },
+  { name:'Alanis Morissette', band:'Alanis Morissette', low:52, high:79, sex:'female' },
+  { name:'Stevie Nicks', band:'Fleetwood Mac', low:52, high:72, sex:'female' },
+  { name:'Debbie Harry', band:'Blondie', low:55, high:79, sex:'female' },
+  { name:'Joan Jett', band:'Joan Jett & the Blackhearts', low:52, high:71, sex:'female' },
+  { name:'Chrissie Hynde', band:'The Pretenders', low:53, high:74, sex:'female' },
+  { name:'Florence Welch', band:'Florence + the Machine', low:55, high:81, sex:'female' },
+  { name:'Karen O', band:'Yeah Yeah Yeahs', low:52, high:79, sex:'female' },
+  { name:'Olivia Rodrigo', band:'Olivia Rodrigo', low:53, high:77, sex:'female' }
 ];
+function singersFor(sex){ return ARTIST_DATA.filter(a => (a.sex || 'male') === (sex || 'male')); }
 // Typical classical voice-type ranges (MIDI). A comfortable range test usually
 // comes out narrower than these, so the low note carries most of the weight.
 const VOICE_TYPES = {
@@ -2506,8 +2547,8 @@ function renderVoiceChart(low, high, cls, el, tess){
 
 // Singers ranked by how much of their range you can actually reach. Going above
 // your top costs double, like the song suggestions; their low end costs less.
-function matchSingers(low, high, n){
-  return ARTIST_DATA.map(a => {
+function matchSingers(low, high, n, sex){
+  return singersFor(sex).map(a => {
     const over = Math.max(0, a.high - high), under = Math.max(0, low - a.low);
     const centreGap = Math.abs((a.low + a.high) / 2 - (low + high) / 2);
     return { ...a, over, under, score: over * 2 + under + centreGap * 0.1 };
@@ -2521,8 +2562,8 @@ function matchSingers(low, high, n){
 }
 // Singers who go higher than you overall, but with songs you can still sing (as
 // recorded or with a key change that keeps them inside your range).
-function higherSingers(low, high, n){
-  return ARTIST_DATA.filter(a => a.high - high > 2).map(a => {
+function higherSingers(low, high, n, sex){
+  return singersFor(sex).filter(a => a.high - high > 2).map(a => {
     const bands = a.band.split(' / ');
     const doable = SONG_DATA.filter(sg => bands.includes(sg.artist)).filter(sg => suggestShift(low, high, sg.low, sg.high).penalty === 0);
     return { a, doable };
@@ -2534,9 +2575,9 @@ function higherSingers(low, high, n){
         return sg.title + ' (' + changeLabel(suggestShift(low, high, sg.low, sg.high)) + ')';
       }).join(', ')));
 }
-function appendSingerLists(container, low, high, n){
-  matchSingers(low, high, n).forEach(row => container.appendChild(row));
-  const hs = higherSingers(low, high, 3);
+function appendSingerLists(container, low, high, n, sex){
+  matchSingers(low, high, n, sex).forEach(row => container.appendChild(row));
+  const hs = higherSingers(low, high, 3, sex);
   if(hs.length){
     const t = document.createElement('div'); t.className = 'match-title'; t.style.marginTop = '12px';
     t.textContent = 'Higher singers whose songs you can still do';
@@ -2583,15 +2624,8 @@ function renderMatches(low, high, sex){
   });
 
   const artistSection = $('artistSection');
-  if(sex === 'female'){
-    artistSection.querySelector('.match-title').textContent = 'Vocalists with a similar range';
-    const note = document.createElement('div'); note.className = 'result-note';
-    note.textContent = 'The vocalist list only covers male rock singers so far, so there are no close matches for a female range yet.';
-    ae.appendChild(note);
-    return;
-  }
   artistSection.querySelector('.match-title').textContent = 'Singers you can follow (their range fits inside yours)';
-  appendSingerLists(ae, low, high, 5);
+  appendSingerLists(ae, low, high, 5, sex);
 }
 
 // =====================================================================
@@ -2892,13 +2926,13 @@ function renderAnaVoice(){
   }
   if(S.heldTime < 15) p('Short recording (' + Math.round(S.heldTime) + 's of held notes), so treat this as a rough estimate.');
 
-  if(voiceSex === 'male'){
+  if(voiceSex){
     const title = document.createElement('div'); title.className = 'match-title'; title.style.marginTop = '12px';
-    const useTest = r && r.sex === 'male';
+    const useTest = r && r.sex === voiceSex;
     title.textContent = useTest ? 'Singers you can follow (based on your range test, ' + midiLabel(r.low) + '–' + midiLabel(r.high) + ')'
                                 : 'Singers whose range fits what you used here';
     body.appendChild(title);
-    appendSingerLists(body, useTest ? r.low : S.lo, useTest ? r.high : S.hi, 3);
+    appendSingerLists(body, useTest ? r.low : S.lo, useTest ? r.high : S.hi, 3, voiceSex);
   }
 }
 
