@@ -2438,21 +2438,25 @@ function setVoiceSex(sx){
 }
 document.querySelectorAll('#sexSeg button').forEach(b => b.addEventListener('click', () => setVoiceSex(b.dataset.sex)));
 
-let rangeStage = 0, capLow = null, capHigh = null, holdFrames = 0, holdCandidate = null;
-const HOLD_REQUIRED = 30;   // ~0.75 s at the 40 Hz detection rate
+let rangeStage = 0, capLow = null, capHigh = null;
+// A note counts once you hold it for HOLD_SECONDS. Measured in real time (the
+// same on every phone), wobble and vibrato within ±0.75 semitone of the note you
+// are holding do not restart it, and dropouts under HOLD_GAP (a breath) are ignored.
+const HOLD_SECONDS = 0.4, HOLD_GAP = 0.2, HOLD_WOBBLE = 0.75;
+let holdVals = [], holdStart = 0, holdLast = 0;
 
 $('rangeActionBtn').addEventListener('click', () => {
   if(!voiceSex){ statusEl.textContent = 'Choose Male or Female first'; return; }
   if(!listening){ statusEl.textContent = 'Press Start listening first, then run the test'; return; }
   if(rangeStage === 0 || rangeStage === 3){
-    rangeStage = 1; capLow = capHigh = null; holdFrames = 0; holdCandidate = null;
+    rangeStage = 1; capLow = capHigh = null; holdVals = [];
     $('capturedRow').style.display = 'flex'; $('holdMeter').style.display = 'block'; $('resultPanel').style.display = 'none';
     $('capLow').textContent = '—'; $('capHigh').textContent = '—';
     $('rangeStepTitle').textContent = 'Sing your lowest comfortable note';
-    $('rangeStepBody').textContent = 'Slide down to the lowest note you can hold steadily without the tone breaking up or feeling forced. Hold it for a second.';
+    $('rangeStepBody').textContent = 'Slide down to the lowest note you can hold steadily without the tone breaking up or feeling forced. Hold it for about half a second.';
     $('rangeActionBtn').textContent = 'Next: high note';
   } else if(rangeStage === 1){
-    rangeStage = 2; holdFrames = 0; holdCandidate = null;
+    rangeStage = 2; holdVals = [];
     $('rangeStepTitle').textContent = 'Sing your highest comfortable note';
     $('rangeStepBody').textContent = 'Slide up to the highest note you can hold cleanly. Stop well before anything strains: this is your usable range, not your maximum.';
     $('rangeActionBtn').textContent = 'Finish test';
@@ -2470,13 +2474,20 @@ $('rangeResetBtn').addEventListener('click', () => {
 });
 function handleRangeCapture(midi){
   if(rangeStage !== 1 && rangeStage !== 2) return;
-  const r = Math.round(midi);
-  if(holdCandidate === r) holdFrames++; else { holdCandidate = r; holdFrames = 1; }
-  $('holdFill').style.width = Math.min(100, holdFrames / HOLD_REQUIRED * 100) + '%';
-  if(holdFrames < HOLD_REQUIRED) return;
-  if(rangeStage === 1 && (capLow === null || r < capLow)){ capLow = r; $('capLow').textContent = midiLabel(r); }
-  if(rangeStage === 2 && (capHigh === null || r > capHigh)){ capHigh = r; $('capHigh').textContent = midiLabel(r); }
-  holdFrames = 0; $('holdFill').style.width = '0%';
+  const now = audioCtx ? audioCtx.currentTime : performance.now() / 1000;
+  const centre = holdVals.length ? holdVals.slice().sort((a, b) => a - b)[Math.floor(holdVals.length / 2)] : null;
+  if(centre === null || now - holdLast > HOLD_GAP || Math.abs(midi - centre) > HOLD_WOBBLE){
+    holdVals = []; holdStart = now;                    // a new note: start counting again
+  }
+  holdVals.push(midi); holdLast = now;
+  const held = now - holdStart;
+  $('holdFill').style.width = Math.min(100, held / HOLD_SECONDS * 100) + '%';
+  if(held < HOLD_SECONDS) return;
+  const sorted = holdVals.slice().sort((a, b) => a - b);
+  const note = Math.round(sorted[Math.floor(sorted.length / 2)]);   // the note you were holding, not the last wobble
+  if(rangeStage === 1 && (capLow === null || note < capLow)){ capLow = note; $('capLow').textContent = midiLabel(note); }
+  if(rangeStage === 2 && (capHigh === null || note > capHigh)){ capHigh = note; $('capHigh').textContent = midiLabel(note); }
+  holdVals = []; holdStart = now; $('holdFill').style.width = '0%';
 }
 function finishRangeTest(){
   rangeStage = 3;
