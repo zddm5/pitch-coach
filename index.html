@@ -162,6 +162,12 @@
   /* Range test */
   .range-step-title{ font-family:var(--display); font-weight:600; font-size:18px; text-align:center; margin-bottom:6px; }
   .range-step-body{ font-size:13px; color:var(--text-dim); text-align:center; line-height:1.55; max-width:44ch; margin:0 auto; }
+  .vrow.fals .vbar{ background:repeating-linear-gradient(90deg, rgba(91,200,245,.85) 0 6px, rgba(91,200,245,.35) 6px 10px); }
+  .vrow.fals .vname{ color:var(--cyan); font-weight:600; }
+  .vbrk{ position:absolute; top:-3px; bottom:-3px; width:2px; background:var(--amber); border-radius:1px; }
+  .tone-meter{ display:none; align-items:center; gap:8px; margin:12px auto 0; max-width:320px; font-size:11px; color:var(--text-dim); }
+  .tone-track{ flex:1; height:6px; border-radius:3px; position:relative; background:linear-gradient(90deg, rgba(63,212,138,.5), rgba(91,200,245,.6)); }
+  .tone-dot{ position:absolute; top:-4px; width:14px; height:14px; margin-left:-7px; border-radius:50%; background:#fff; left:50%; opacity:.25; transition:left .12s linear; }
   .captured-row{ display:none; justify-content:center; gap:28px; margin-top:14px; }
   .captured-item{ text-align:center; }
   .captured-item .label{ display:block; font-size:11px; color:var(--text-dim); margin-bottom:2px; }
@@ -507,13 +513,18 @@
         <div class="range-step-title" id="rangeStepTitle">Find your comfortable range</div>
         <div class="range-step-body" id="rangeStepBody">This finds the lowest and highest notes you can sing comfortably, not the extremes you can force. Stop if anything feels tight.</div>
         <div class="captured-row" id="capturedRow">
-          <div class="captured-item"><span class="label">Lowest</span><span class="value" id="capLow">—</span></div>
-          <div class="captured-item"><span class="label">Highest</span><span class="value" id="capHigh">—</span></div>
+          <div class="captured-item" id="capBrkItem" style="display:none"><span class="label">Flips at</span><span class="value" id="capBrk">—</span></div>
+          <div class="captured-item"><span class="label" id="capLowLabel">Lowest</span><span class="value" id="capLow">—</span></div>
+          <div class="captured-item"><span class="label" id="capHighLabel">Highest</span><span class="value" id="capHigh">—</span></div>
         </div>
+        <div class="tone-meter" id="toneMeter"><span class="tone-end">Full</span><div class="tone-track"><div class="tone-dot" id="toneDot"></div></div><span class="tone-end">Light</span></div>
         <div class="hold-meter" id="holdMeter"><div class="hold-fill" id="holdFill"></div></div>
         <div class="btn-row" style="margin-top:14px;">
           <button class="t-btn primary" id="rangeActionBtn">Start range test</button>
           <button class="t-btn" id="rangeResetBtn">Reset</button>
+        </div>
+        <div class="btn-row" style="margin-top:8px;">
+          <button class="t-btn" id="falsBtn">Find my falsetto</button>
         </div>
       </div>
     </div>
@@ -616,6 +627,8 @@
     </div>
     <div class="vchart" id="voiceChart"></div>
     <div class="result-note" id="resultNote"></div>
+    <div class="result-note" id="falsNote" style="display:none"></div>
+    <div class="match-section" id="falsSection" style="display:none"><div class="match-title">Songs you can reach if the top notes go to falsetto</div><div id="falsMatches"></div></div>
     <div class="match-section"><div class="match-title">Songs that sit in your range</div><div id="songMatches"></div></div>
     <div class="match-section" id="artistSection"><div class="match-title">Vocalists with a similar range</div><div id="artistMatches"></div></div>
   </div>
@@ -1102,6 +1115,62 @@ function changeLabel(b){
   if(b.octave) parts.push(b.octave > 0 ? 'an octave up' : 'an octave down');
   if(b.shift) parts.push('key ' + (b.shift > 0 ? '+' : '−') + Math.abs(b.shift));
   return parts.join(', ') || 'as recorded';
+}
+// Falsetto: how "full" the tone is. Chest voice has strong upper harmonics;
+// falsetto is close to a pure tone, with the fundamental well above the rest.
+// Returns dB of the fundamental over harmonics 2-5 (higher = lighter, airier).
+function toneTilt(x, sr, f0){
+  const a = harmonicAmps(x, sr, f0, 5);
+  if(a.length < 3) return null;
+  let rest = 0; for(let i = 1; i < a.length; i++) rest += a[i] * a[i];
+  return 20 * Math.log10((a[0] + 1e-9) / (Math.sqrt(rest) + 1e-9));
+}
+// Where does the voice flip into falsetto? Give it a slide upwards as
+// [{t, midi, tilt}] (about 40 per second). A flip shows up as a sudden upward
+// jump of 2-9 semitones (the classic crack), as the tone suddenly turning light
+// at the same pitch (a smooth flip), or both. Returns null when neither is heard.
+function findVoiceBreak(trace){
+  const P = trace.filter(p => p && isFinite(p.midi));
+  if(P.length < 20) return null;
+  const med = a => { const b = a.slice().sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+  const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+  const tiltsOf = (i, j) => P.slice(Math.max(0, i), Math.min(P.length, j)).map(p => p.tilt).filter(v => v !== null && isFinite(v));
+  const midiOf = (i, j) => P.slice(Math.max(0, i), Math.min(P.length, j)).map(p => p.midi);
+  const cands = [];
+  // 1) cracks: the pitch leaps up between neighbouring readings (not just a fast
+  //    slide), then stays up
+  for(let k = 5; k < P.length - 4; k++){
+    const dt1 = P[k].t - P[k - 1].t, step1 = P[k].midi - P[k - 1].midi;
+    const step2 = k + 1 < P.length ? P[k + 1].midi - P[k - 1].midi : 0, dt2 = k + 1 < P.length ? P[k + 1].t - P[k - 1].t : 1;
+    if(!((step1 >= 1.5 && dt1 <= 0.25) || (step2 >= 2.5 && dt2 <= 0.12))) continue;
+    const pre = med(midiOf(k - 5, k)), post = med(midiOf(k, k + 5)), d = post - pre;
+    if(d < 2 || d > 9 || P[P.length - 1].t - P[k].t < 0.3) continue;
+    const tb = tiltsOf(k - 9, k), ta = tiltsOf(k, k + 9);
+    const lift = (tb.length >= 3 && ta.length >= 3) ? mean(ta) - mean(tb) : 0;
+    cands.push({ i: k - 1, t: P[k - 1].t, note: Math.round(med(midiOf(k - 2, k)) + 0.15), kind: lift >= 3 ? 'both' : 'jump', size: d, lift });
+    k += 5;
+  }
+  // 2) smooth flips: same pitch, but the tone turns clearly lighter and stays that way
+  const W = 8;
+  for(let i = W; i < P.length - W; i++){
+    const tb = tiltsOf(i - W, i), ta = tiltsOf(i, i + W), rest = tiltsOf(i, i + 3 * W);
+    if(tb.length < 5 || ta.length < 5) continue;
+    const lift = mean(ta) - mean(tb), keep = mean(rest) - mean(tb);
+    const dm = med(midiOf(i, i + W)) - med(midiOf(i - W, i));
+    let jumpy = false;                                   // a crack inside the window is handled above
+    for(let k = Math.max(1, i - W); k < Math.min(P.length, i + W); k++) if(Math.abs(P[k].midi - P[k - 1].midi) >= 1.5){ jumpy = true; break; }
+    if(jumpy) continue;
+    if(lift >= 6 && keep >= 4 && dm > -1 && dm < 3 && P[P.length - 1].t - P[i].t >= 0.3){
+      cands.push({ i, t: P[i].t, note: Math.round(med(midiOf(i - 1, i + 2))), kind: 'tone', size: dm, lift });
+      break;
+    }
+  }
+  if(!cands.length) return null;
+  // the first flip on the way up is the one that matters; a crack with a tone
+  // change beats one without it
+  cands.sort((a, b) => a.t - b.t || (b.kind === 'both') - (a.kind === 'both'));
+  const c = cands[0];
+  return { note: c.note, t: c.t, kind: c.kind, sure: c.kind === 'both' || c.lift >= 9 };
 }
 // DSP-END
 // =====================================================================
@@ -2465,7 +2534,7 @@ function setVoiceSex(sx){
   voiceSex = sx;
   updateSexUI();
   const r = LS.get(RANGE_KEY, null);
-  if(r && rangeStage !== 1 && rangeStage !== 2){        // reclassify a saved range straight away
+  if(r && !rangeBusy()){                                // reclassify a saved range straight away
     r.sex = voiceSex; LS.set(RANGE_KEY, r);
     renderRangeResults(r.low, r.high, voiceSex, r.ts);
   }
@@ -2474,7 +2543,14 @@ function setVoiceSex(sx){
 }
 document.querySelectorAll('#sexSeg button').forEach(b => b.addEventListener('click', () => setVoiceSex(b.dataset.sex)));
 
+// Stages: 0 idle, 1 low, 2 high, 3 done; falsetto test: 11 slide, 12 top, 13 bottom.
 let rangeStage = 0, capLow = null, capHigh = null;
+let falsTrace = [], falsBreak = null, falsHigh = null, falsLow = null;
+function rangeBusy(){ return [1, 2, 11, 12, 13].includes(rangeStage); }
+function setCapLabels(brk, lo, hi){
+  $('capBrkItem').style.display = brk ? '' : 'none';
+  $('capLowLabel').textContent = lo; $('capHighLabel').textContent = hi;
+}
 // A note counts once you hold it for HOLD_SECONDS. Measured in real time (the
 // same on every phone), wobble and vibrato within ±0.75 semitone of the note you
 // are holding do not restart it, and dropouts under HOLD_GAP (a breath) are ignored.
@@ -2493,30 +2569,77 @@ $('rangeActionBtn').addEventListener('click', async () => {
     rangeStage = 1; capLow = capHigh = null; holdVals = [];
     $('capturedRow').style.display = 'flex'; $('holdMeter').style.display = 'block'; $('resultPanel').style.display = 'none';
     $('capLow').textContent = '—'; $('capHigh').textContent = '—';
+    setCapLabels(false, 'Lowest', 'Highest'); $('toneMeter').style.display = 'none';
+    $('falsBtn').style.display = 'none';
     $('rangeStepTitle').textContent = 'Sing your lowest comfortable note';
     $('rangeStepBody').textContent = 'Slide down to the lowest note you can hold steadily without the tone breaking up or feeling forced. Hold it for about half a second.';
     $('rangeActionBtn').textContent = 'Next: high note';
   } else if(rangeStage === 1){
     rangeStage = 2; holdVals = [];
     $('rangeStepTitle').textContent = 'Sing your highest comfortable note';
-    $('rangeStepBody').textContent = 'Slide up to the highest note you can hold cleanly. Stop well before anything strains: this is your usable range, not your maximum.';
+    $('rangeStepBody').textContent = 'Slide up to the highest note you can hold cleanly in your normal, full voice. Stop before it strains or flips into falsetto: this is your usable range, not your maximum. Falsetto has its own test.';
     $('rangeActionBtn').textContent = 'Finish test';
   } else if(rangeStage === 2){
     finishRangeTest();
+  } else if(rangeStage === 11){
+    falsBreak = findVoiceBreak(falsTrace);
+    $('capBrk').textContent = falsBreak ? midiLabel(falsBreak.note) : 'smooth';
+    rangeStage = 12; holdVals = []; $('holdMeter').style.display = 'block';
+    $('rangeStepTitle').textContent = 'Highest falsetto note';
+    $('rangeStepBody').textContent = (falsBreak
+      ? 'Your voice flipped around ' + midiLabel(falsBreak.note) + (falsBreak.sure ? '. ' : ' (best guess). ')
+      : 'No clear flip heard: you may blend smoothly, or stopped before it. ') +
+      'Now in a light, airy "oo", go as high as feels easy and hold it for half a second. Light, not loud.';
+    $('rangeActionBtn').textContent = 'Next: lowest falsetto';
+  } else if(rangeStage === 12){
+    rangeStage = 13; holdVals = [];
+    $('rangeStepTitle').textContent = 'Lowest falsetto note';
+    $('rangeStepBody').textContent = 'Start high in that same light voice and slide down slowly. Hold the lowest note you can before it snaps back into your full voice.';
+    $('rangeActionBtn').textContent = 'Finish falsetto test';
+  } else if(rangeStage === 13){
+    finishFalsettoTest();
   }
+});
+$('falsBtn').addEventListener('click', async () => {
+  if(!voiceSex){ statusEl.textContent = 'Choose Male or Female first'; return; }
+  if(rangeBusy()) return;
+  await ensureAudioCtx().resume();
+  const was = listening;
+  if(!(await startListening())) return;
+  rangeStartedMic = !was;
+  rangeStage = 11; falsTrace = []; falsBreak = null; falsHigh = falsLow = null; holdVals = [];
+  $('capturedRow').style.display = 'flex'; $('holdMeter').style.display = 'none'; $('toneMeter').style.display = 'flex';
+  setCapLabels(true, 'Falsetto low', 'Falsetto top');
+  $('capBrk').textContent = '…'; $('capLow').textContent = '—'; $('capHigh').textContent = '—';
+  $('falsBtn').style.display = 'none';
+  $('rangeStepTitle').textContent = 'Slide up until your voice flips';
+  $('rangeStepBody').textContent = 'On "oo" or "ee", start low in your normal voice and slide slowly up, like a siren, past the point where it cracks or turns light and breathy. Keep going a little after the flip, then press Next. Quiet is fine.';
+  $('rangeActionBtn').textContent = 'Next: falsetto top';
+  statusEl.textContent = 'Listening — slide up slowly';
 });
 function releaseRangeMic(){ if(rangeStartedMic && listening){ stopListening(); } rangeStartedMic = false; }
 $('rangeResetBtn').addEventListener('click', () => {
   releaseRangeMic();
+  const wasFals = rangeStage >= 11;
   rangeStage = 0; capLow = capHigh = null;
   $('capturedRow').style.display = 'none'; $('holdMeter').style.display = 'none'; $('holdFill').style.width = '0%';
-  $('resultPanel').style.display = 'none';
+  $('toneMeter').style.display = 'none'; $('falsBtn').style.display = '';
+  setCapLabels(false, 'Lowest', 'Highest');
+  const saved = LS.get(RANGE_KEY, null);
+  if(wasFals && saved && saved.sex){ rangeStage = 3; renderRangeResults(saved.low, saved.high, saved.sex, saved.ts); }
+  else $('resultPanel').style.display = 'none';
   $('rangeStepTitle').textContent = 'Find your comfortable range';
   $('rangeStepBody').textContent = 'This finds the lowest and highest notes you can sing comfortably, not the extremes you can force. Stop if anything feels tight.';
   $('rangeActionBtn').textContent = 'Start range test';
 });
-function handleRangeCapture(midi){
-  if(rangeStage !== 1 && rangeStage !== 2) return;
+function handleRangeCapture(midi, tilt){
+  if(rangeStage === 11){
+    const now = audioCtx ? audioCtx.currentTime : performance.now() / 1000;
+    falsTrace.push({ t: now, midi, tilt: tilt === undefined ? null : tilt });
+    if(falsTrace.length > 2400) falsTrace.shift();       // a minute is plenty
+    return;
+  }
+  if(![1, 2, 12, 13].includes(rangeStage)) return;
   const now = audioCtx ? audioCtx.currentTime : performance.now() / 1000;
   const centre = holdVals.length ? holdVals.slice().sort((a, b) => a - b)[Math.floor(holdVals.length / 2)] : null;
   if(centre === null || now - holdLast > HOLD_GAP || Math.abs(midi - centre) > HOLD_WOBBLE){
@@ -2530,6 +2653,8 @@ function handleRangeCapture(midi){
   const note = Math.round(sorted[Math.floor(sorted.length / 2)]);   // the note you were holding, not the last wobble
   if(rangeStage === 1 && (capLow === null || note < capLow)){ capLow = note; $('capLow').textContent = midiLabel(note); }
   if(rangeStage === 2 && (capHigh === null || note > capHigh)){ capHigh = note; $('capHigh').textContent = midiLabel(note); }
+  if(rangeStage === 12 && (falsHigh === null || note > falsHigh)){ falsHigh = note; $('capHigh').textContent = midiLabel(note); }
+  if(rangeStage === 13 && (falsLow === null || note < falsLow)){ falsLow = note; $('capLow').textContent = midiLabel(note); }
   holdVals = []; holdStart = now; $('holdFill').style.width = '0%';
 }
 function finishRangeTest(){
@@ -2543,7 +2668,9 @@ function finishRangeTest(){
     return;
   }
   const ts = Date.now();
-  LS.set(RANGE_KEY, { low: capLow, high: capHigh, sex: voiceSex, ts });
+  const prev = LS.get(RANGE_KEY, null);
+  LS.set(RANGE_KEY, { low: capLow, high: capHigh, sex: voiceSex, ts, fals: prev && prev.fals ? prev.fals : undefined });
+  $('falsBtn').style.display = '';
   updateSuggestion();
   $('rangeStepTitle').textContent = 'Range saved';
   $('rangeStepBody').textContent = 'Range shifts with warm-up and fatigue, so re-run this on a different day to confirm. It is also used to suggest a key for each song you load.';
@@ -2551,8 +2678,39 @@ function finishRangeTest(){
   statusEl.textContent = 'Range test complete';
 }
 
+function finishFalsettoTest(){
+  releaseRangeMic();
+  $('holdMeter').style.display = 'none'; $('toneMeter').style.display = 'none'; $('falsBtn').style.display = '';
+  $('falsBtn').textContent = 'Redo falsetto test';
+  const r = LS.get(RANGE_KEY, null);
+  if(falsHigh === null){
+    rangeStage = 3; $('rangeActionBtn').textContent = r ? 'Run test again' : 'Start range test';
+    $('rangeStepTitle').textContent = 'No falsetto note captured';
+    $('rangeStepBody').textContent = 'Hold the high, light note steadily for about half a second so it registers, then try again.';
+    return;
+  }
+  const lo = falsLow !== null ? Math.min(falsLow, falsHigh) : null;
+  const fals = { low: lo, high: falsHigh, brk: falsBreak ? falsBreak.note : null, brkSure: !!(falsBreak && falsBreak.sure), ts: Date.now() };
+  rangeStage = 3;
+  $('rangeActionBtn').textContent = r ? 'Run test again' : 'Start range test';
+  statusEl.textContent = 'Falsetto test complete';
+  if(r){
+    r.fals = fals; LS.set(RANGE_KEY, r);
+    $('rangeStepTitle').textContent = 'Falsetto saved';
+    $('rangeStepBody').textContent = 'It is shown on your voice chart as the striped bar.' + (r.high >= falsHigh ? ' Your falsetto top came out no higher than your full-voice top, which usually means it was still full voice: try a lighter, breathier "oo".' : '');
+    renderRangeResults(r.low, r.high, r.sex || voiceSex, r.ts);
+  } else {
+    LS.set(RANGE_KEY + '_fals', fals);
+    $('rangeStepTitle').textContent = 'Falsetto: ' + (lo !== null ? midiLabel(lo) + '–' : 'up to ') + midiLabel(falsHigh);
+    $('rangeStepBody').textContent = (fals.brk !== null ? 'Your voice flips around ' + midiLabel(fals.brk) + '. ' : '') + 'Run the range test too, to see it next to your full voice.';
+  }
+}
+
 function renderRangeResults(low, high, sex, ts){
   if(!sex) return;
+  const rs = LS.get(RANGE_KEY, null);
+  let fals = rs && rs.fals;
+  if(!fals){ const loose = LS.get(RANGE_KEY + '_fals', null); if(loose && rs){ rs.fals = fals = loose; LS.set(RANGE_KEY, rs); LS.set(RANGE_KEY + '_fals', null); } }
   const cls = classifyVoice(low, high, sex), span = high - low;
   $('resultPanel').querySelector('.result-kicker').textContent =
     (sex === 'female' ? 'Female' : 'Male') + ' voice' + (ts ? ' · tested ' + new Date(ts).toLocaleDateString(undefined, { day:'numeric', month:'short' }) : '');
@@ -2569,15 +2727,36 @@ function renderRangeResults(low, high, sex, ts){
   const sp = document.createElement('span'); sp.style.cssText = 'display:block;color:var(--text-dim)';
   sp.textContent = Math.floor(span / 12) + ' oct ' + (span % 12) + ' st'; rr.appendChild(sp);
   $('resultNote').textContent = cls.note + (cls.close ? ' Your range also overlaps a lot with ' + cls.close.toLowerCase() + ', which is common with comfortable ranges.' : '');
-  renderVoiceChart(low, high, cls);
+  renderVoiceChart(low, high, cls, null, null, fals);
+  renderFalsetto(low, high, fals);
   renderMatches(low, high, sex);
   $('resultPanel').style.display = 'block';
 }
+function renderFalsetto(low, high, fals){
+  const fn = $('falsNote'), fsec = $('falsSection'), fm = $('falsMatches');
+  fm.textContent = '';
+  if(!fals || fals.high === null || fals.high === undefined){ fn.style.display = 'none'; fsec.style.display = 'none'; return; }
+  const extra = fals.high - high;
+  let t = 'Falsetto: ' + (fals.low !== null && fals.low !== undefined ? midiLabel(fals.low) + '–' : 'up to ') + midiLabel(fals.high) + '. ';
+  if(fals.brk !== null && fals.brk !== undefined)
+    t += 'Your voice flips ' + (fals.brkSure ? 'at' : 'around') + ' ' + midiLabel(fals.brk) + ', so that is where you feel the gear change' +
+         (fals.brk < high ? '. You can still push full voice a little above it, up to ' + midiLabel(high) + '. ' : '. ');
+  else t += 'No clear flip was heard on the slide, which can mean your voice blends smoothly. ';
+  t += extra > 0 ? 'Falsetto adds ' + extra + ' semitone' + (extra === 1 ? '' : 's') + ' above your full-voice top.' : 'It does not go higher than your full voice yet. Try a lighter, breathier sound.';
+  fn.textContent = t; fn.style.display = 'block';
+  const songs = extra > 0 ? SONG_DATA.filter(sg => sg.high > high && sg.high <= fals.high && sg.low >= low - 1)
+                                    .sort((a, b) => a.high - b.high).slice(0, 6) : [];
+  songs.forEach(sg => fm.appendChild(matchRow(sg.title, sg.artist + ' · ' + midiLabel(sg.low) + '–' + midiLabel(sg.high), 'fit-stretch',
+    'top ' + (sg.high - high) + ' st in falsetto')));
+  fsec.style.display = songs.length ? 'block' : 'none';
+}
 
-function renderVoiceChart(low, high, cls, el, tess){
+function renderVoiceChart(low, high, cls, el, tess, fals){
   el = el || $('voiceChart'); el.textContent = '';
-  const lo = Math.min(low, ...cls.list.map(v => v.low)) - 2;
-  const hi = Math.max(high, ...cls.list.map(v => v.high)) + 2;
+  const fOk = fals && fals.high !== null && fals.high !== undefined;
+  const fLo = fOk ? (fals.low !== null && fals.low !== undefined ? fals.low : Math.min(fals.high - 1, fals.brk !== null && fals.brk !== undefined ? fals.brk : high)) : null;
+  const lo = Math.min(low, ...cls.list.map(v => v.low), fOk ? fLo : low) - 2;
+  const hi = Math.max(high, ...cls.list.map(v => v.high), fOk ? fals.high : high) + 2;
   const pct = m => (m - lo) / (hi - lo) * 100;
   const row = (name, sub, a, b, kind) => {
     const r = document.createElement('div'); r.className = 'vrow' + (kind ? ' ' + kind : '');
@@ -2588,7 +2767,14 @@ function renderVoiceChart(low, high, cls, el, tess){
     bar.style.left = pct(a) + '%'; bar.style.width = (pct(b) - pct(a)) + '%';
     t.appendChild(bar); r.append(n, t); el.appendChild(r);
   };
-  row(tess ? 'Notes used' : 'You', midiLabel(low) + '–' + midiLabel(high), low, high, 'you');
+  row(tess ? 'Notes used' : (fOk ? 'Full voice' : 'You'), midiLabel(low) + '–' + midiLabel(high), low, high, 'you');
+  if(fOk){
+    row('Falsetto', midiLabel(fLo) + '–' + midiLabel(fals.high) + (fals.brk !== null && fals.brk !== undefined ? ' · flips ' + midiLabel(fals.brk) : ''), fLo, fals.high, 'fals');
+    if(fals.brk !== null && fals.brk !== undefined){
+      const tracks = el.querySelectorAll('.vtrack');
+      [tracks[0], tracks[1]].forEach(tk => { const m = document.createElement('div'); m.className = 'vbrk'; m.style.left = pct(fals.brk) + '%'; m.title = 'Voice flips here'; tk.appendChild(m); });
+    }
+  }
   if(tess) row('Most of it', midiLabel(tess[0]) + '–' + midiLabel(tess[1]), tess[0], Math.max(tess[1], tess[0] + 0.6), 'tess');
   cls.list.slice().reverse().forEach(v => row(v.type, midiLabel(v.low) + '–' + midiLabel(v.high), v.low, v.high, v.type === cls.type ? 'match' : ''));
   const axisRow = document.createElement('div'); axisRow.className = 'vrow';
@@ -3354,7 +3540,13 @@ function mainLoop(now){
     $('hzReadout').textContent = user.freq.toFixed(1) + ' Hz (you)';
     setNeedle((user.midi - u.rounded) * 100);
     setLiveKey(u.rounded, 'user-live', 'user');
-    handleRangeCapture(user.midi);
+    let tilt;
+    if(rangeStage === 11){
+      const sr = audioCtx.sampleRate;
+      tilt = sr >= 32000 ? toneTilt(bufs.micD, sr / 2, user.freq) : toneTilt(bufs.mic, sr, user.freq);
+      if(tilt !== null){ const d = $('toneDot'); d.style.opacity = 1; d.style.left = clamp((tilt + 6) / 30 * 100, 0, 100) + '%'; }
+    }
+    handleRangeCapture(user.midi, tilt);
   } else if(currentMode === 'song'){
     const t = currentSongTime();
     if(tick){
@@ -3429,6 +3621,7 @@ if(IS_IOS) document.documentElement.classList.add('is-ios');
     $('rangeStepTitle').textContent = 'Your saved range';
     $('rangeStepBody').textContent = 'Run the test again any time to update it. Range shifts with warm-up and fatigue.';
     $('rangeActionBtn').textContent = 'Run test again';
+    if(r.fals) $('falsBtn').textContent = 'Redo falsetto test';
     rangeStage = 3;
   } else {
     $('rangeStepBody').textContent = 'Choose Male or Female to see your voice type for your saved range (' + midiLabel(r.low) + '–' + midiLabel(r.high) + ').';
