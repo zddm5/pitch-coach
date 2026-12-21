@@ -187,6 +187,8 @@
   .visually-hidden{ position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; pointer-events:none; }
   label.t-btn{ display:inline-block; }
   @media (hover:none){ .key-hint{ display:none; } }
+  .ios-hint{ display:none; }
+  .is-ios .ios-hint{ display:block; }
   .ana-timer{ text-align:center; font-family:var(--mono); font-size:13px; color:var(--red); min-height:18px; margin-top:10px; }
   .ana-graph-wrap{ position:relative; overflow-x:auto; overflow-y:hidden; border-radius:10px; background:var(--panel-2); -webkit-overflow-scrolling:touch; }
   #anaGraph{ display:block; height:220px; cursor:pointer; }
@@ -400,6 +402,7 @@
           </div>
           <div class="loop-row" id="loopRow"><span>Looping</span><span class="badge" id="loopBadge">A — B</span></div>
           <div class="hint key-hint" style="text-align:center;margin:8px 0 0;">Keyboard: Space plays and pauses · Esc stops everything</div>
+          <div class="hint ios-hint" style="text-align:center;margin:8px 0 0;">iPhone: while you sing, sound comes from the small top speaker, so use headphones. It goes back to the loudspeaker as soon as you stop.</div>
         </div>
 
         <div class="section">
@@ -1124,7 +1127,27 @@ let currentMode = 'hear';
 let audioCtx = null;
 let selectedMidi = null;
 
+// iPhone/iPad: while the mic is on, iOS routes all sound to the small earpiece
+// speaker (like a phone call), and the silent switch can mute web audio. So:
+//  - tell Safari "playback" whenever the mic is off: loudspeaker, ignores the switch
+//  - after the mic is released, start a fresh audio engine before the next sound,
+//    because iOS can otherwise stay stuck on the earpiece.
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let needFreshCtx = false;
+function setAudioMode(recording){
+  try{ if(navigator.audioSession) navigator.audioSession.type = recording ? 'play-and-record' : 'playback'; }catch(e){}
+}
+setAudioMode(false);
+function somethingPlaying(){
+  return (typeof songPlaying !== 'undefined' && songPlaying) || (typeof soloPlaying !== 'undefined' && soloPlaying) ||
+         (typeof anaPlaying !== 'undefined' && anaPlaying) || (typeof listening !== 'undefined' && listening);
+}
 function ensureAudioCtx(){
+  if(audioCtx && needFreshCtx && !somethingPlaying()){
+    try{ audioCtx.close(); }catch(e){}
+    audioCtx = null; needFreshCtx = false;
+    if(typeof lastUserSeen !== 'undefined') lastUserSeen = -1;
+  }
   if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   return audioCtx;
 }
@@ -1792,7 +1815,8 @@ scoreBtn.addEventListener('click', async () => {
   if(!songBuffer){ statusEl.textContent = 'Load a vocal track first'; return; }
   if(!noteMap.length){ statusEl.textContent = 'Note map is still building — wait a moment'; return; }
   await ensureAudioCtx().resume();
-  if(!(await startListening())) return;              // turns the mic on if it is off
+  if(!listening) songMicAuto = true;
+  if(!(await startListening())){ songMicAuto = false; return; }   // turns the mic on if it is off
   scoreData = { score:0, streak:0, best:0, perfect:0, close:0, octave:0, off:0, missed:0, frames:0, byNote:{}, lastWall:-1,
                 section: (loopA !== null && loopB !== null) ? [loopA, loopB] : null };
   scoring = true;
@@ -1848,6 +1872,7 @@ function endScoredRun(showCard){
   scoring = false;
   scoreBtn.textContent = 'Start scored run';
   if(recording) stopRecording();
+  releaseSongMic();
   const d = scoreData;
   if(!d || d.frames < 10){
     statusEl.textContent = 'Run too short to score — was the mic picking you up?';
@@ -1957,11 +1982,21 @@ function startRecording(){
   updateRecUI();
   return true;
 }
+let songMicAuto = false;
 function stopRecording(){
   if(!recording) return;
   recording = false;
   try{ mediaRec.stop(); }catch(e){}
   updateRecUI();
+  releaseSongMic();
+}
+// Give the mic back once a run or take that switched it on is over, so playback
+// is loud again on iPhones. A short wait lets the recorder hand over its last audio.
+function releaseSongMic(){
+  if(!songMicAuto) return;
+  setTimeout(() => {
+    if(songMicAuto && !scoring && !recording && listening){ songMicAuto = false; stopListening(); }
+  }, 400);
 }
 function updateRecUI(){
   const b = $('recBtn');
@@ -1974,7 +2009,8 @@ $('recBtn').addEventListener('click', async () => {
   if(!songBuffer){ statusEl.textContent = 'Load a vocal track first'; return; }
   if(typeof MediaRecorder === 'undefined'){ statusEl.textContent = 'This browser cannot record audio'; return; }
   await ensureAudioCtx().resume();
-  if(!(await startListening())) return;
+  if(!listening) songMicAuto = true;
+  if(!(await startListening())){ songMicAuto = false; return; }
   if(!songPlaying) startSongAt(songOffset);
   if(startRecording()) statusEl.textContent = 'Recording — sing along';
 });
@@ -2653,6 +2689,7 @@ function renderMatches(low, high, sex){
 let micStream = null, micAnalyser = null, listening = false;
 const micBtn = $('micBtn');
 micBtn.addEventListener('click', async () => {
+  songMicAuto = false;
   if(listening){ stopListening(); return; }
   await startListening();
 });
@@ -2664,6 +2701,7 @@ async function startListening(){
     return false;
   }
   try{
+    setAudioMode(true);
     const ctx = ensureAudioCtx();
     await ctx.resume();
     micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false } });
@@ -2675,6 +2713,7 @@ async function startListening(){
     $('micHint').textContent = 'Listening… sing a steady note.';
     return true;
   }catch(err){
+    setAudioMode(false);
     $('micHint').textContent = 'Microphone unavailable: ' + (err.message || err.name);
     statusEl.textContent = 'Microphone unavailable: ' + (err.message || err.name);
     return false;
@@ -2685,6 +2724,8 @@ function stopListening(){
   if(recording) stopRecording();
   listening = false;
   if(micStream){ micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+  setAudioMode(false);
+  if(IS_IOS) needFreshCtx = true;
   micBtn.classList.remove('listening');
   micBtn.textContent = currentMode === 'song' ? 'Mic on: sing along without recording' : 'Start listening';
   $('micHint').textContent = currentMode === 'song' ? 'Start scored run and Record take turn the mic on for you. Use headphones.' : 'Allow microphone access, then sing steadily.';
@@ -3228,6 +3269,7 @@ document.addEventListener('keydown', e => {
 // =====================================================================
 const MODES = { hear: $('modeHear'), mic: $('modeMic'), song: $('modeSong'), range: $('modeRange'), analyze: $('modeAnalyze') };
 function setMode(mode){
+  if(mode !== currentMode && listening && !scoring && !recording && !(typeof anaRecording !== 'undefined' && anaRecording)){ songMicAuto = false; stopListening(); }
   if(mode !== 'song' && soloPlaying) stopSolo();
   if(mode !== 'analyze'){ if(anaRecording) stopAnaRecording(); if(anaPlaying){ anaOffset = anaTime(); stopAnaPlayback(true); } }
   currentMode = mode;
@@ -3378,6 +3420,7 @@ updateKeySpeedUI();
 updateSexUI();
 selectNote(51, { play: false });
 setMode('range');
+if(IS_IOS) document.documentElement.classList.add('is-ios');
 (function showSavedRange(){
   const r = LS.get(RANGE_KEY, null);
   if(!r) return;
