@@ -149,6 +149,16 @@
   .tp-row:last-child{ border-bottom:none; }
   .tp-what{ font-size:12px; color:var(--text-dim); }
   .tp-what b{ font-family:var(--mono); font-weight:500; color:var(--text); }
+  .take-graph-wrap{ margin:0 0 8px; }
+  .take-row.empty .take-graph-wrap, .take-row.empty .take-marks{ display:none; }
+  #takeGraph{ display:block; width:100%; height:220px; border-radius:8px; background:var(--panel); }
+  .take-now{ min-height:18px; font-size:12px; text-align:center; margin-top:6px; color:var(--text-dim); }
+  .sw-box{ background:transparent !important; border:1.5px solid var(--red); box-sizing:border-box; }
+  .take-marks{ position:relative; height:14px; margin:0 46px 2px; }
+  .take-mark{ position:absolute; top:0; width:12px; height:14px; margin-left:-6px; padding:0; border:0; background:transparent; cursor:pointer; }
+  .take-mark::after{ content:''; position:absolute; left:5px; top:1px; width:3px; height:12px; border-radius:2px; background:var(--red); }
+  .take-mark.oct::after{ background:var(--cyan); }
+  .take-mark.near::after{ background:var(--amber); }
   .take-info{ font-size:12px; color:var(--text-dim); margin-bottom:10px; text-align:center; }
   .balance{ display:flex; align-items:center; gap:8px; font-size:11px; color:var(--text-dim); margin:10px 0 2px; }
 
@@ -360,7 +370,7 @@
         <span><i class="sw" style="background:var(--cyan)"></i>Singer</span>
         <span><i class="sw" style="background:var(--green)"></i>You, on it</span>
         <span><i class="sw" style="background:var(--red)"></i>You, off</span>
-        <span><i class="sw" style="background:var(--amber)"></i>Last take</span>
+        <span id="legTake"><i class="sw" style="background:var(--amber)"></i>Last take</span>
       </div>
     </div>
 
@@ -458,6 +468,18 @@
           <div class="take-row" id="takeRow">
             <div class="take-title">Your take</div>
             <div class="take-info" id="takeInfo">No take yet. Press Record take or Start scored run and sing along; you can then play yourself back here and jump to the spots you missed.</div>
+            <div class="take-graph-wrap" id="takeGraphWrap">
+              <canvas id="takeGraph"></canvas>
+              <div class="take-now" id="takeNow"></div>
+              <div class="trail-legend">
+                <span><i class="sw" style="background:rgba(91,200,245,.6)"></i>Song</span>
+                <span><i class="sw" style="background:var(--green)"></i>You, on it</span>
+                <span><i class="sw" style="background:var(--amber)"></i>A bit off</span>
+                <span><i class="sw" style="background:var(--red)"></i>Off</span>
+                <span><i class="sw sw-box"></i>Missed note</span>
+              </div>
+            </div>
+            <div class="take-marks" id="takeMarks" aria-label="Problem spots in your take"></div>
             <div class="scrub-row">
               <span class="scrub-time" id="takeCur">0:00</span>
               <input type="range" id="takeScrub" min="0" max="1000" value="0" step="1" aria-label="Position in your take">
@@ -1565,6 +1587,7 @@ function stopSongNode(){
 function startSongAt(t){
   if(!currentSpec || processing) return;
   if(soloPlaying) stopSolo();
+  if(!comparing) reviewMain = false;
   const ctx = ensureAudioCtx();
   const keepComparing = comparing;
   stopSongNode();
@@ -1743,13 +1766,16 @@ function readColors(){
   const cs = getComputedStyle(document.documentElement);
   ['panel-2','line','cyan','green','red','amber','text','text-dim','blue','blue-dim'].forEach(k => { COLORS[k] = cs.getPropertyValue('--' + k).trim(); });
 }
+function sizeCanvas(cv){
+  const r = cv.getBoundingClientRect();
+  if(!r.width) return false;
+  cv._dpr = window.devicePixelRatio || 1; cv._w = r.width; cv._h = r.height;
+  cv.width = Math.round(cv._w * cv._dpr); cv.height = Math.round(cv._h * cv._dpr);
+  return true;
+}
 function sizeTrail(){
-  const r = trailCanvas.getBoundingClientRect();
-  if(!r.width) return;
-  trailDpr = window.devicePixelRatio || 1;
-  trailW = r.width; trailH = r.height;
-  trailCanvas.width = Math.round(trailW * trailDpr);
-  trailCanvas.height = Math.round(trailH * trailDpr);
+  if(sizeCanvas(trailCanvas)){ trailW = trailCanvas._w; trailH = trailCanvas._h; trailDpr = trailCanvas._dpr; }
+  sizeCanvas($('takeGraph'));
 }
 window.addEventListener('resize', () => { sizeTrail(); drawHistChart(); });
 
@@ -1775,24 +1801,68 @@ function trailColorFor(t, midi){
   return diff <= 1 ? COLORS.green : COLORS.red;
 }
 
+// Reviewing a take: the note the song sang, in the key and octave you sang it in,
+// and how far your take was from it (on pitch within 35¢, like the problem list).
+function takeTarget(n){ return n + take.shift + 12 * (take.octave || 0); }
+function takeColorFor(t, midi){
+  const seg = noteAt(t);
+  if(!seg || seg.uncertain) return COLORS['text-dim'];
+  const d = Math.abs(midi - takeTarget(seg.note));
+  return d <= 0.35 ? COLORS.green : d <= 0.6 ? COLORS.amber : COLORS.red;
+}
+function takeView(){
+  if(take.view) return take.view;
+  let lo, hi;
+  if(noteMap.length){ lo = takeTarget(mapLo); hi = takeTarget(mapHi); }
+  const v = take.trace.map(p => p.midi).sort((a, b) => a - b);
+  if(v.length){
+    const p5 = v[Math.floor(v.length * 0.05)], p95 = v[Math.floor(v.length * 0.95)];
+    lo = lo === undefined ? p5 : Math.min(lo, p5); hi = hi === undefined ? p95 : Math.max(hi, p95);
+  }
+  if(lo === undefined){ lo = 48; hi = 60; }
+  lo = Math.floor(lo) - 2; hi = Math.ceil(hi) + 2;
+  while(hi - lo < 14){ lo--; hi++; }
+  return (take.view = { lo, hi });
+}
+// Where the take is, in song seconds: the song clock while it plays against the
+// song, otherwise the take player (or the slider while you drag it).
+function takeSongTime(){
+  if(!take) return 0;
+  if(comparing && songPlaying) return currentSongTime();
+  const pos = takeScrubbing ? $('takeScrub').value / 1000 * takeLen() : soloTime();
+  return take.startOrig + pos * take.speed;
+}
+let reviewMain = false;          // the main graph follows the take after you play or seek it
 function drawTrail(now){
-  if(!trailW) sizeTrail();
-  if(!trailW) return;
-  const c = tctx;
-  c.setTransform(trailDpr, 0, 0, trailDpr, 0, 0);
-  c.clearRect(0, 0, trailW, trailH);
+  const review = !!take && (comparing || soloPlaying || (reviewMain && !songPlaying));
+  $('legTake').style.display = take && !review ? '' : 'none';
+  drawPitchGraph(trailCanvas, review ? takeSongTime() : now, review);
+}
+function drawPitchGraph(cv, now, review){
+  if(!cv._w) sizeCanvas(cv);
+  if(!cv._w) return;
+  const W = cv._w, H = cv._h;
+  const c = cv === trailCanvas ? tctx : (cv._ctx || (cv._ctx = cv.getContext('2d')));
+  c.setTransform(cv._dpr, 0, 0, cv._dpr, 0, 0);
+  c.clearRect(0, 0, W, H);
+  const trailW = W, trailH = H;
+  const T = review ? takeTarget : tgt;
+  const vw = review ? takeView() : { lo: viewLo, hi: viewHi };
+  const vLo = vw.lo, vHi = vw.hi;
   const LABEL = 32, plotW = trailW - LABEL;
-  const t0 = now - TRAIL_PAST, t1 = now + TRAIL_FUTURE;
+  const PAST = review ? 4 : TRAIL_PAST, FUTURE = review ? 4 : TRAIL_FUTURE;
+  const t0 = now - PAST, t1 = now + FUTURE;
+  const probs = review && take.probs ? take.probs : [];
   const X = t => LABEL + (t - t0) / (t1 - t0) * plotW;
-  const rows = viewHi - viewLo + 1, rowH = trailH / rows;
-  const Y = m => trailH - (m - viewLo + 0.5) * rowH;
+  const rows = vHi - vLo + 1, rowH = trailH / rows;
+  const Y = m => trailH - (m - vLo + 0.5) * rowH;
 
   c.font = '10px ' + getComputedStyle(document.body).fontFamily;
   c.textBaseline = 'middle';
-  for(let m = viewLo; m <= viewHi; m++){
+  for(let m = vLo; m <= vHi; m++){
     const name = NOTE_NAMES[((m % 12) + 12) % 12];
     const sharp = name.length > 1;
-    const yy = trailH - (m - viewLo + 1) * rowH;
+    const yy = trailH - (m - vLo + 1) * rowH;
     c.fillStyle = sharp ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.015)';
     c.fillRect(LABEL, yy, plotW, rowH);
     if(name === 'C'){ c.fillStyle = 'rgba(255,255,255,0.08)'; c.fillRect(LABEL, yy + rowH - 1, plotW, 1); }
@@ -1808,12 +1878,23 @@ function drawTrail(now){
     for(; i < noteMap.length && noteMap[i].start <= t1; i++){
       const s = noteMap[i];
       if(s.end < t0) continue;
-      const m = tgt(s.note);
-      if(m < viewLo || m > viewHi) continue;
+      const m = T(s.note);
+      if(m < vLo || m > vHi) continue;
       const xs = Math.max(LABEL, X(s.start)), xe = Math.min(trailW, X(s.end + 0.05));
       if(xe <= xs) continue;
       const active = now >= s.start && now <= s.end + 0.08;
       roundRect(c, xs, Y(m) - rowH * 0.36, xe - xs, rowH * 0.72, 4);
+      const pr = review ? probs.find(p => p.t === s.start) : null;
+      if(pr){                                            // a note you missed: boxed in red, with how far off
+        c.fillStyle = 'rgba(91,200,245,0.45)'; c.fill();
+        const pc = pr.octave ? COLORS.cyan : Math.abs(pr.diff) < 0.5 ? COLORS.amber : COLORS.red;
+        c.lineWidth = 2; c.strokeStyle = pc;
+        c.strokeRect(xs - 2, Y(m) - rowH * 0.36 - 3, xe - xs + 4, rowH * 0.72 + 6);
+        c.fillStyle = pc; c.textBaseline = 'bottom';
+        const lab = probLabel(pr), ly = Y(m) - rowH * 0.36 - 5;
+        c.fillText(lab, xs, ly < 12 ? Y(m) + rowH * 0.36 + 15 : ly); c.textBaseline = 'middle';
+        continue;
+      }
       if(s.uncertain){
         c.fillStyle = 'rgba(140,154,181,0.18)'; c.fill();
         c.setLineDash([3, 3]); c.strokeStyle = COLORS['text-dim']; c.lineWidth = 1; c.stroke(); c.setLineDash([]);
@@ -1838,13 +1919,27 @@ function drawTrail(now){
     c.setLineDash([]);
   };
 
-  if(take && take.trace.length) drawLine(take.trace, () => COLORS.amber, 2, [5, 4]);
-  if(userTrail.length) drawLine(userTrail, p => trailColorFor(p.t, p.midi), 3);
+  if(review){
+    drawLine(take.trace, p => takeColorFor(p.t, p.midi), 3);
+  } else {
+    if(take && take.trace.length) drawLine(take.trace, () => COLORS.amber, 2, [5, 4]);
+    if(userTrail.length) drawLine(userTrail, p => trailColorFor(p.t, p.midi), 3);
+  }
 
   // playhead
   const px = X(now);
   c.fillStyle = 'rgba(234,240,250,0.55)';
   c.fillRect(px - 0.5, 0, 1, trailH);
+  if(review){                                          // where your voice is right now in the take
+    const tr = take.trace; let lo = 0, hi = tr.length - 1;
+    while(lo < hi){ const mid = (lo + hi) >> 1; if(tr[mid].t < now) lo = mid + 1; else hi = mid; }
+    const p = tr[lo];
+    if(p && Math.abs(p.t - now) < 0.08){
+      c.fillStyle = takeColorFor(p.t, p.midi);
+      c.beginPath(); c.arc(px, clamp(Y(p.midi), 4, trailH - 4), 4.5, 0, Math.PI * 2); c.fill();
+    }
+    return;
+  }
   const last = userTrail[userTrail.length - 1];
   if(last && songPlaying && now - last.t < TRAIL_PAST && (audioCtx.currentTime - lastUserSeen) < 0.25){
     c.fillStyle = trailColorFor(last.t, last.midi);
@@ -2104,6 +2199,8 @@ async function finishTake(){
     .map(f => ({ t: meta.startOrig + (f.t - meta.latency) * meta.speed, midi: f.midi }));
   clearTake();
   take = { ...meta, blob, buffer, trace, url: URL.createObjectURL(blob) };
+  reviewMain = false;
+  requestAnimationFrame(() => sizeCanvas($('takeGraph')));
   $('takeRow').style.display = 'block';
   $('takeRow').classList.remove('empty');
   renderTakeProblems();
@@ -2116,7 +2213,7 @@ async function finishTake(){
 function clearTake(){
   if(soloPlaying) stopSolo();
   if(take && take.url) URL.revokeObjectURL(take.url);
-  take = null;
+  take = null; reviewMain = false;
   showEmptyTake();
 }
 function showEmptyTake(){
@@ -2148,16 +2245,38 @@ function takeProblems(tk){
     const sung = vals[Math.floor(vals.length / 2)], diff = sung - target, ad = Math.abs(diff);
     if(ad <= 0.35) continue;
     const mod = ad % 12, octave = ad >= 11.5 && (mod < 0.5 || mod > 11.5);
-    out.push({ t: s.start, target, sung, diff, octave });
+    out.push({ t: s.start, end: s.end, target, sung, diff, octave });
   }
   return { out, checked };
+}
+function probLabel(p){
+  if(p.octave) return p.diff > 0 ? 'octave high' : 'octave low';
+  if(Math.abs(p.diff) < 1) return Math.round(Math.abs(p.diff) * 100) + '¢ ' + (p.diff > 0 ? 'sharp' : 'flat');
+  const st = Math.round(Math.abs(p.diff)); return st + ' st ' + (p.diff > 0 ? 'high' : 'low');
+}
+// Marks above the take slider, one per missed note; tap one to go there.
+function renderTakeMarks(){
+  const el = $('takeMarks'); el.textContent = '';
+  if(!take || !take.probs) return;
+  take.probs.forEach(p => {
+    const pos = (p.t - take.startOrig) / take.speed;
+    if(pos < 0 || pos > takeLen()) return;
+    const b = document.createElement('button');
+    b.className = 'take-mark' + (p.octave ? ' oct' : Math.abs(p.diff) < 0.5 ? ' near' : '');
+    b.style.left = (pos / takeLen() * 100) + '%';
+    b.title = fmtTime(p.t) + ': ' + probLabel(p);
+    b.setAttribute('aria-label', 'Go to ' + fmtTime(p.t) + ', ' + probLabel(p));
+    b.addEventListener('click', () => { reviewMain = true; seekSolo(Math.max(0, pos - 0.6)); });
+    el.appendChild(b);
+  });
 }
 function renderTakeProblems(){
   const wrap = $('takeProbWrap'), list = $('takeProblems');
   list.textContent = '';
-  if(!take || !noteMap.length){ wrap.style.display = 'none'; return; }
+  if(!take || !noteMap.length){ wrap.style.display = 'none'; if(take){ take.probs = []; renderTakeMarks(); } return; }
   wrap.style.display = 'block';
   const { out, checked } = takeProblems(take);
+  take.probs = out; take.view = null; renderTakeMarks();
   $('takeProbTitle').textContent = checked
     ? 'Problems in this take · ' + (checked - out.length) + ' of ' + checked + ' notes on pitch'
     : 'Problems in this take';
@@ -2186,7 +2305,7 @@ function renderTakeProblems(){
     what.append('Song ', song, ' · you ', you, desc);
     const bYou = document.createElement('button'); bYou.className = 'jump-btn'; bYou.textContent = '▶ You';
     bYou.setAttribute('aria-label', 'Hear yourself at ' + fmtTime(p.t));
-    bYou.addEventListener('click', async () => { await ensureAudioCtx().resume(); startSoloAt(Math.max(0, (p.t - take.startOrig) / take.speed - 0.6)); });
+    bYou.addEventListener('click', async () => { await ensureAudioCtx().resume(); reviewMain = true; startSoloAt(Math.max(0, (p.t - take.startOrig) / take.speed - 0.6)); });
     const bSong = document.createElement('button'); bSong.className = 'jump-btn'; bSong.textContent = '▶ Song';
     bSong.setAttribute('aria-label', 'Hear the song at ' + fmtTime(p.t));
     bSong.addEventListener('click', async () => {
@@ -2214,7 +2333,7 @@ $('compareBtn').addEventListener('click', async () => {
     if(currentSpec.shift !== take.shift || currentSpec.speed !== take.speed) return;
   }
   userTrail = [];
-  comparing = true;
+  comparing = true; reviewMain = true;
   startSongAt(take.startOrig);
   statusEl.textContent = 'Playing your take against the song';
 });
@@ -2264,10 +2383,13 @@ $('soloBtn').addEventListener('click', async () => {
   if(!take) return;
   if(soloPlaying){ stopSolo(); return; }
   await ensureAudioCtx().resume();
+  reviewMain = true;
   startSoloAt(soloOffset);
 });
 function seekSolo(t){
   if(!take) return;
+  reviewMain = true;
+  if(songPlaying && !soloPlaying){ songOffset = currentSongTime(); stopSongNode(); }   // looking at the take: pause the song
   t = clamp(t, 0, takeLen() - 0.05);
   if(soloPlaying) startSoloAt(t);
   else { soloOffset = t; updateTakeUI(t); $('soloBtn').textContent = t > 0.1 ? 'Resume my take' : 'Play my take alone'; }
@@ -3589,6 +3711,14 @@ function mainLoop(now){
       }
     }
     if(songBuffer || noteMap.length) drawTrail(t);
+    if(take){
+      const tt = takeSongTime();
+      drawPitchGraph($('takeGraph'), tt, true);
+      const p = take.probs && take.probs.find(q => tt >= q.t - 0.05 && tt <= q.end + 0.05);
+      const msg = p ? fmtTime(p.t) + ' · song ' + midiLabel(p.target) + ', you ' + midiLabel(p.sung) + ' · ' + probLabel(p) : '';
+      const nowEl = $('takeNow');
+      if(nowEl.textContent !== msg){ nowEl.textContent = msg; nowEl.style.color = p ? (p.octave ? 'var(--cyan)' : Math.abs(p.diff) < 0.5 ? 'var(--amber)' : 'var(--red)') : ''; }
+    }
   }
 
   if(soloPlaying) updateTakeUI(soloTime());
