@@ -150,6 +150,8 @@
   .tp-row:last-child{ border-bottom:none; }
   .tp-what{ font-size:12px; color:var(--text-dim); }
   .tp-what b{ font-family:var(--mono); font-weight:500; color:var(--text); }
+  .reg-tag{ color:#b18cff; font-weight:600; }
+  #anaFalsBody .go-chips{ margin:8px 0 12px; }
   .take-graph-wrap{ margin:0 0 8px; }
   .take-row.empty .take-graph-wrap, .take-row.empty .take-marks{ display:none; }
   #takeGraph{ display:block; width:100%; height:220px; border-radius:8px; background:var(--panel); }
@@ -574,6 +576,7 @@
       <span><i class="sw" style="background:var(--amber)"></i>A bit off</span>
       <span><i class="sw" style="background:var(--red)"></i>Off (35¢+)</span>
       <span><i class="sw" style="background:var(--text-dim)"></i>Sliding</span>
+      <span id="anaLegFals" style="display:none"><i class="sw" style="background:#b18cff"></i>Falsetto</span>
     </div>
     <div class="btn-row" style="margin-top:12px;">
       <button class="t-btn primary" id="anaPlayBtn">Play</button>
@@ -581,6 +584,10 @@
     </div>
     <div class="hint" style="text-align:center;margin:8px 0 0;">Tap the graph to jump to that moment. <span class="key-hint">Space plays and pauses.</span></div>
     <div class="match-section"><div class="match-title">What stands out</div><div id="anaInsights"></div></div>
+    <div class="match-section" id="anaFals">
+      <div class="match-title" id="anaFalsTitle">Falsetto in this recording</div>
+      <div id="anaFalsBody"></div>
+    </div>
     <div class="match-section" id="anaVoice">
       <div class="match-title">Voice type in this recording</div>
       <div id="anaVoiceBody"></div>
@@ -1194,6 +1201,72 @@ function findVoiceBreak(trace){
   cands.sort((a, b) => a.t - b.t || (b.kind === 'both') - (a.kind === 'both'));
   const c = cands[0];
   return { note: c.note, t: c.t, kind: c.kind, sure: c.kind === 'both' || c.lift >= 9 };
+}
+// ---- Falsetto in a recording ----
+// Tone of each held note: lightness = how far the fundamental stands above
+// harmonics 2-5, plus how little energy there is above 1.8 kHz (both in dB).
+function addLightness(held, data, sr){
+  const N = 2048;
+  held.forEach(h => {
+    const f0 = 440 * Math.pow(2, (h.note + h.offset / 100 - 69) / 12), H = Math.floor(5000 / f0), vals = [];
+    const from = h.start + h.dur * 0.2, to = h.start + h.dur * 0.8, steps = Math.min(12, Math.max(3, Math.round((to - from) / 0.05)));
+    for(let k = 0; k <= steps; k++){
+      const a0 = Math.round((from + (to - from) * k / steps) * sr) - N / 2;
+      if(a0 < 0 || a0 + N > data.length) continue;
+      const e = harmonicAmps(data.subarray(a0, a0 + N), sr, f0, H).map(v => v * v);
+      let tot = 1e-12, hi = 1e-12, rest = 1e-12;
+      e.forEach((v, i) => { tot += v; if((i + 1) * f0 > 1800) hi += v; if(i >= 1 && i <= 4) rest += v; });
+      vals.push(10 * Math.log10((e[0] + 1e-12) / rest) + 10 * Math.log10(tot / hi));
+    }
+    vals.sort((a, b) => a - b);
+    h.light = vals.length ? vals[vals.length >> 1] : null;
+  });
+}
+// Decide full voice or falsetto per note. The vowel changes the tone almost as
+// much as the register does ("oo" always sounds light), so tone alone is not
+// enough: it is weighed against your own low notes, how high the note is, and the
+// notes next to it. Unclear notes are 'maybe', never counted as falsetto.
+// opts: { sex, high (full-voice top), brk (tested flip note) }
+function findFalsetto(held, opts){
+  const o = opts || {}, has = v => v !== null && v !== undefined;
+  held.forEach(h => { h.reg = null; });
+  const N = held.filter(h => has(h.light) && isFinite(h.light));
+  const pivot = has(o.brk) ? o.brk + 1 : has(o.high) ? o.high : o.sex === 'female' ? 74 : o.sex === 'male' ? 66 : null;
+  const slope = has(o.brk) ? 0.5 : has(o.high) ? 0.4 : 0.3;
+  const low = N.filter(h => pivot === null || h.note <= pivot - 3).map(h => h.light).sort((a, b) => a - b);
+  const base = ((low.length ? low[low.length >> 1] : 0) * Math.min(low.length, 12) + 36 * 4) / (Math.min(low.length, 12) + 4);
+  const own = N.map(h => {
+    const tone = Math.max(-3, Math.min(3, (h.light - base - 13) / 7));
+    const pitch = pivot === null ? 0 : Math.max(-4, Math.min(2.5, (h.note - pivot) * slope));
+    return tone + pitch;
+  });
+  N.forEach((h, i) => {
+    let near = 0, c = 0;
+    [i - 1, i + 1].forEach(j => {
+      const q = N[j]; if(!q) return;
+      const gap = j < i ? h.start - q.end : q.start - h.end;
+      if(gap < 0.35 && Math.abs(q.note - h.note) <= 3){ near += own[j]; c++; }
+    });
+    const v = own[i] + (c ? 0.4 * near / c : 0);
+    h.reg = v >= 1.3 ? 'fals' : v > 0.2 ? 'maybe' : 'full';
+  });
+  // One stray light note among full-voice ones is more likely a vowel than a
+  // register: falsetto needs company, and has to be common up where it was heard.
+  const strong = N.filter(h => h.reg === 'fals');
+  if(strong.length){
+    const secs = a => a.reduce((x, h) => x + h.dur, 0);
+    const from = strong.map(h => h.note).sort((a, b) => a - b)[Math.floor(strong.length * 0.25)];
+    const share = secs(strong.filter(h => h.note >= from)) / secs(N.filter(h => h.note >= from));
+    const lone = strong.length < 3 && secs(strong) < 1.5 && N.length > 4;
+    if(share < 0.5 || lone) strong.forEach(h => { h.reg = 'maybe'; });
+  }
+  const F = N.filter(h => h.reg === 'fals'), U = N.filter(h => h.reg === 'full'), sum = a => a.reduce((x, h) => x + h.dur, 0);
+  const flips = [];
+  for(let i = 1; i < N.length; i++) if(N[i].reg === 'fals' && N[i - 1].reg === 'full' && N[i].note > N[i - 1].note && N[i].start - N[i - 1].end < 0.6) flips.push({ from: N[i - 1], to: N[i] });
+  const found = sum(F) >= 0.5;
+  return { found, notes: F, maybe: N.filter(h => h.reg === 'maybe'), seconds: sum(F), flips,
+           lo: found ? Math.min(...F.map(h => h.note)) : null, hi: found ? Math.max(...F.map(h => h.note)) : null,
+           fullHi: U.length ? Math.max(...U.map(h => h.note)) : null };
 }
 // DSP-END
 // =====================================================================
@@ -2661,7 +2734,7 @@ function setVoiceSex(sx){
     r.sex = voiceSex; LS.set(RANGE_KEY, r);
     renderRangeResults(r.low, r.high, voiceSex, r.ts);
   }
-  if(ana) renderAnaVoice();
+  if(ana){ renderAnaFalsetto(); renderAnaVoice(); renderAnaNotes(); if(currentMode === 'analyze') drawAnaGraph(); }
   if(currentMode === 'range' && !listening) statusEl.textContent = 'Press Start range test';
 }
 document.querySelectorAll('#sexSeg button').forEach(b => b.addEventListener('click', () => setVoiceSex(b.dataset.sex)));
@@ -3137,9 +3210,11 @@ async function analyzeBuffer(buffer, name, blob, mime, fileBase){
   const raw = await analyzeFrames(mono.getChannelData(0), MONO_SR, p => {
     $('anaGrade').textContent = 'Analyzing… ' + Math.round(p * 100) + '%';
   }, ANA_HOP);
+  const data = mono.getChannelData(0);
   const result = analyzeSinging(raw, ANA_HOP, { userRange: LS.get(RANGE_KEY, null) });
+  addLightness(result.held, data, MONO_SR);
   if(ana && ana.url) URL.revokeObjectURL(ana.url);
-  ana = { buffer, raw, result, includeSuspect: false, name, fileBase: fileBase || name, blob, mime: mime || 'audio/webm', url: blob ? URL.createObjectURL(blob) : null };
+  ana = { buffer, raw, data, result, includeSuspect: false, name, fileBase: fileBase || name, blob, mime: mime || 'audio/webm', url: blob ? URL.createObjectURL(blob) : null };
   anaOffset = 0;
   renderAnalysis();
   statusEl.textContent = 'Analysis ready';
@@ -3150,6 +3225,7 @@ function offColor(c){ const a = Math.abs(c); return a <= 20 ? 'var(--green)' : a
 
 function renderAnalysis(){
   const { result, name, buffer } = ana;
+  renderAnaFalsetto();
   const S = result.stats;
   $('anaKicker').textContent = name;
   $('anaDownload').style.display = ana.url ? 'inline-block' : 'none';
@@ -3239,6 +3315,56 @@ function renderAnalysis(){
   renderAnaVoice();
   renderAnaNotes();
   drawAnaGraph();
+}
+
+function renderAnaFalsetto(){
+  const body = $('anaFalsBody'); body.textContent = '';
+  const r = LS.get(RANGE_KEY, null), sex = voiceSex || (r && r.sex) || null;
+  const mine = r && (!voiceSex || !r.sex || r.sex === voiceSex) ? r : null;   // your test only applies to your kind of voice
+  const word = sex === 'female' ? 'head voice / falsetto' : 'falsetto', Word = word[0].toUpperCase() + word.slice(1);
+  $('anaFalsTitle').textContent = Word + ' in this recording (estimate)';
+  const pool = ana.result.held.filter(h => ana.includeSuspect || !h.suspect);
+  ana.result.held.forEach(h => { h.reg = null; });
+  const brk = mine && mine.fals ? mine.fals.brk : null;
+  const F = ana.fals = findFalsetto(pool, { sex, high: mine ? mine.high : null, brk });
+  $('anaLegFals').style.display = F.notes.length ? '' : 'none';
+  const p = txt => { const d = document.createElement('div'); d.className = 'result-note'; d.textContent = txt; body.appendChild(d); };
+  const chips = list => {
+    const row = document.createElement('div'); row.className = 'go-chips';
+    list.forEach(h => {
+      const b = document.createElement('button'); b.className = 'go-chip'; b.textContent = '▶ ' + midiLabel(h.note) + ' ' + fmtTime(h.start);
+      b.setAttribute('aria-label', 'Play from ' + midiLabel(h.note) + ' at ' + fmtTime(h.start));
+      b.addEventListener('click', () => goToTake(h)); row.appendChild(b);
+    });
+    body.appendChild(row);
+  };
+  if(!pool.length){ p('Not enough held notes to tell.'); return; }
+  const head = document.createElement('div'); head.className = 'ana-vtype';
+  const big = document.createElement('div'); big.className = 'big'; head.appendChild(big); body.appendChild(head);
+  if(!sex){
+    pool.forEach(h => { h.reg = null; }); $('anaLegFals').style.display = 'none';
+    big.textContent = 'Choose male or female';
+    p('Voices flip at different heights, so pick one in the voice type section just below.');
+    return;
+  }
+  if(F.found){
+    big.textContent = F.lo === F.hi ? midiLabel(F.lo) : midiLabel(F.lo) + '–' + midiLabel(F.hi);
+    p('About ' + F.seconds.toFixed(1) + 's sounds like ' + word + '.' + (F.fullHi !== null ? ' The highest note that sounded like full voice was ' + midiLabel(F.fullHi) + '.' : '') + ' Tap to hear them:');
+    chips(F.notes.slice().sort((a, b) => b.dur - a.dur).slice(0, 5).sort((a, b) => a.start - b.start));
+    if(F.flips.length){
+      p('You switch into it ' + (F.flips.length === 1 ? 'once' : F.flips.length + ' times') + ' mid-phrase, for example ' +
+        F.flips.slice(0, 3).map(x => midiLabel(x.from.note) + ' → ' + midiLabel(x.to.note) + ' at ' + fmtTime(x.to.start)).join(', ') + '.');
+    }
+  } else {
+    big.textContent = F.maybe.length ? 'Nothing clear' : 'None heard';
+    p(F.maybe.length ? 'No note is clearly ' + word + '.' : 'This all sounds like full voice.');
+  }
+  if(F.maybe.length){
+    p((F.maybe.length === 1 ? '1 note' : F.maybe.length + ' notes') + ' could be either, so ' + (F.maybe.length === 1 ? 'it is' : 'they are') + ' not counted:');
+    chips(F.maybe.slice().sort((a, b) => b.dur - a.dur).slice(0, 4).sort((a, b) => a.start - b.start));
+  }
+  p((brk !== null && brk !== undefined ? 'Uses the flip from your falsetto test (' + midiLabel(brk) + '). ' : 'Do Find my falsetto in the My range tab, which can make this more accurate. ') +
+    'Vowels and backing music change the tone too, so trust your ears: works best on your voice alone.');
 }
 
 function renderAnaVoice(){
@@ -3342,6 +3468,7 @@ function sayMarked(){
     btn.addEventListener('click', () => {
       ana.includeSuspect = !ana.includeSuspect;
       ana.result = analyzeSinging(ana.raw, ANA_HOP, { includeSuspect: ana.includeSuspect, userRange: LS.get(RANGE_KEY, null) });
+      if(ana.data) addLightness(ana.result.held, ana.data, MONO_SR);
       renderAnalysis();
     });
     d.appendChild(btn);
@@ -3393,6 +3520,10 @@ function renderAnaNotes(){
     const isBrief = ana.result.stats.brief && ana.result.stats.brief.some(b => b.note === h.note) && !(h.suspect && !ana.includeSuspect);
     desc.textContent = ' ' + h.dur.toFixed(1) + 's' + (h.vibrato ? ' · vibrato' : '') + (h.drift >= 12 ? ' · drifts' : '') + (isBrief ? ' · not in range (under ' + ana.result.stats.rangeMin.toFixed(1) + 's total)' : '');
     info.append(off, desc);
+    if(h.reg === 'fals' || h.reg === 'maybe'){
+      const g = document.createElement('span'); g.className = 'ana-desc' + (h.reg === 'fals' ? ' reg-tag' : '');
+      g.textContent = h.reg === 'fals' ? ' · falsetto' : ' · maybe falsetto'; info.appendChild(g);
+    }
     if(h.suspect){
       const q = document.createElement('span'); q.className = 'q-tag'; q.textContent = '?';
       q.title = h.suspect;
@@ -3448,7 +3579,7 @@ function drawAnaGraph(){
     roundRect(c, X(h.start), Y(h.note) - rowH * 0.36, Math.max(3, X(h.end) - X(h.start)), rowH * 0.72, 4);
     if(h.suspect && !ana.includeSuspect){
       c.setLineDash([3, 3]); c.strokeStyle = COLORS['text-dim']; c.lineWidth = 1; c.stroke(); c.setLineDash([]);
-    } else { c.fillStyle = 'rgba(91,200,245,0.14)'; c.fill(); }
+    } else { c.fillStyle = h.reg === 'fals' ? 'rgba(177,140,255,0.42)' : 'rgba(91,200,245,0.14)'; c.fill(); }
   });
   // pitch trace, coloured by how close it is to the held note
   const heldAt = new Int32Array(raw.length).fill(-1);
@@ -3615,7 +3746,7 @@ function setMode(mode){
   } else if(mode === 'analyze'){
     $('tunerLabel').textContent = 'Analyze a recording';
     statusEl.textContent = ana ? 'Analysis below — record again or upload another' : 'Record yourself or upload a recording';
-    if(ana) requestAnimationFrame(drawAnaGraph);
+    if(ana){ renderAnaFalsetto(); renderAnaNotes(); requestAnimationFrame(drawAnaGraph); }   // picks up a falsetto test done since
   } else {
     $('tunerLabel').textContent = 'Range test';
     statusEl.textContent = voiceSex ? 'Press Start range test' : 'Choose Male or Female, then press Start range test';
