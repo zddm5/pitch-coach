@@ -496,6 +496,7 @@
             <div class="btn-row">
               <button class="t-btn" id="compareBtn">Play take vs song</button>
               <button class="t-btn" id="downloadTake">Download take</button>
+              <button class="t-btn" id="downloadResults">Download results</button>
             </div>
             <div class="balance">
               <span>Song</span>
@@ -2125,6 +2126,7 @@ function endScoredRun(showCard){
   const acc = g ? (d.perfect + d.close) / g * 100 : 0;
   saveRun({ ts: Date.now(), score: d.score, acc: Math.round(acc), octave: Math.round(d.octave / g * 100),
             shift: currentSpec.shift, octave: octaveShift, speed: currentSpec.speed, section: d.section, best: d.best });
+  lastRun = { score: d.score, acc: Math.round(acc), best: d.best };
   renderHistory();
   if(showCard !== false) renderScorecard(d, acc);
   statusEl.textContent = 'Run complete — ' + Math.round(acc) + '% accuracy';
@@ -2201,6 +2203,7 @@ function renderScorecard(d, acc){
 // =====================================================================
 // Recording a take, comparing, downloading
 // =====================================================================
+let lastRun = null;              // score of the run being recorded, shown on its results picture
 let mediaRec = null, recChunks = [], recording = false, recMeta = null;
 let take = null, takeSource = null, takeGain = null, comparing = false;
 
@@ -2216,6 +2219,7 @@ function startRecording(){
   try{ mediaRec = mime ? new MediaRecorder(micStream, { mimeType: mime }) : new MediaRecorder(micStream); }
   catch(e){ return false; }
   recChunks = [];
+  lastRun = null;
   recMeta = { startOrig: currentSongTime(), shift: currentSpec.shift, octave: octaveShift, speed: currentSpec.speed,
               latency: latencyMs / 1000, mime: mediaRec.mimeType || mime || 'audio/webm' };
   mediaRec.ondataavailable = e => { if(e.data && e.data.size) recChunks.push(e.data); };
@@ -2277,7 +2281,7 @@ async function finishTake(){
   const trace = frames.filter(f => f.midi !== null && f.clarity >= 0.65)
     .map(f => ({ t: meta.startOrig + (f.t - meta.latency) * meta.speed, midi: f.midi }));
   clearTake();
-  take = { ...meta, blob, buffer, trace, url: URL.createObjectURL(blob) };
+  take = { ...meta, blob, buffer, trace, url: URL.createObjectURL(blob), run: lastRun, when: new Date() };
   reviewMain = false;
   requestAnimationFrame(() => sizeCanvas($('takeGraph')));
   $('takeRow').style.display = 'block';
@@ -2397,6 +2401,102 @@ function renderTakeProblems(){
     list.appendChild(row);
   });
 }
+
+// One picture with the whole take: the graph in strips, then every problem note.
+function buildResultsCanvas(){
+  const W = 1200, M = 40, FONT = getComputedStyle(document.body).fontFamily;
+  const { out: probs, checked } = takeProblems(take);
+  const t0 = take.startOrig, t1 = t0 + takeLen() * take.speed;
+  const total = Math.max(1, t1 - t0), STRIP = total <= 60 ? 10 : total <= 180 ? 15 : 20;
+  const strips = [];
+  for(let a = t0; a < t1 - 0.05; a += STRIP){
+    const b = a + STRIP;                                 // stretches with no song and no singing are skipped
+    if(noteMap.some(n => n.end > a && n.start < Math.min(b, t1)) || take.trace.some(q => q.t >= a && q.t < b)) strips.push(a);
+  }
+  const vw = takeView(), rows = vw.hi - vw.lo + 1;
+  const SH = Math.max(170, Math.min(260, rows * 11)), GAP = 34, HEAD = 190;
+  const COLS = probs.length > 12 ? 2 : 1, perCol = Math.ceil(probs.length / COLS), RH = 32;
+  const listTop = HEAD + strips.length * (SH + GAP) + 20;
+  const H = listTop + 50 + Math.max(1, perCol) * RH + 60;
+  // iPhones refuse very large canvases, so a very long take is drawn a little smaller
+  const k = Math.min(1, Math.sqrt(15e6 / (W * H)));
+  const cv = document.createElement('canvas'); cv.width = Math.round(W * k); cv.height = Math.round(H * k);
+  const c = cv.getContext('2d'); c.scale(k, k);
+  const text = (t, x, y, size, col, weight, align) => { c.font = (weight || 400) + ' ' + size + 'px ' + FONT; c.fillStyle = col; c.textAlign = align || 'left'; c.fillText(t, x, y); };
+  const colOf = p => p.octave ? COLORS.cyan : Math.abs(p.diff) < 0.5 ? COLORS.amber : COLORS.red;
+  const DIM = COLORS['text-dim'], LIGHT = '#EAF0FA';
+  c.fillStyle = '#0B101C'; c.fillRect(0, 0, W, H);
+  c.textBaseline = 'middle';
+  let title = songName.replace(/\.[^.]+$/, '') || 'My take';
+  c.font = '700 38px ' + FONT;
+  if(c.measureText(title).width > W - 2 * M){ while(title.length > 4 && c.measureText(title + '…').width > W - 2 * M) title = title.slice(0, -1); title += '…'; }
+  text(title, M, 46, 38, LIGHT, 700);
+  text(take.when.toLocaleString() + ' · ' + fmtTime(t0) + '–' + fmtTime(t1) + ' · ' + settingLabel(take.shift, take.octave || 0) + ' · ' + Math.round(take.speed * 100) + '% speed', M, 86, 22, DIM);
+  text(checked ? (checked - probs.length) + ' of ' + checked + ' notes on pitch (' + Math.round((checked - probs.length) / checked * 100) + '%)' : 'Not enough singing to compare', M, 126, 28, checked ? COLORS.green : DIM, 600);
+  if(take.run) text('Scored run: ' + take.run.acc + '% accuracy · ' + take.run.score.toLocaleString() + ' pts', W - M, 126, 22, LIGHT, 400, 'right');
+  let lx = M;
+  [['Song', 'rgba(91,200,245,.6)'], ['You, on it', COLORS.green], ['A bit off', COLORS.amber], ['Off', COLORS.red], ['Boxed = missed note', null]].forEach(([l, col]) => {
+    if(col){ c.fillStyle = col; c.fillRect(lx, 158, 26, 7); } else { c.strokeStyle = COLORS.red; c.lineWidth = 2; c.strokeRect(lx + 1, 155, 24, 12); }
+    text(l, lx + 34, 162, 18, DIM); lx += 34 + c.measureText(l).width + 30;
+  });
+  strips.forEach((a, si) => {
+    const top = HEAD + si * (SH + GAP), LAB = 46, X = t => M + LAB + (t - a) / STRIP * (W - 2 * M - LAB), rh = SH / rows, Y = m => top + SH - (m - vw.lo + 0.5) * rh;
+    c.save(); c.beginPath(); c.rect(M, top, W - 2 * M, SH); c.clip();
+    for(let m = vw.lo; m <= vw.hi; m++){
+      const nm = NOTE_NAMES[((m % 12) + 12) % 12];
+      c.fillStyle = nm.length > 1 ? '#0E1423' : '#151C2E'; c.fillRect(M, Y(m) - rh / 2, W - 2 * M, rh + 0.5);
+      if(nm === 'C' || (nm.length === 1 && rh >= 13)) text(midiLabel(m), M + 6, Y(m), 13, nm === 'C' ? LIGHT : DIM);
+    }
+    noteMap.forEach(n => {
+      if(n.end <= a || n.start >= a + STRIP) return;
+      const xs = Math.max(M + LAB, X(n.start)), xe = Math.min(W - M, X(n.end + 0.05)), m = takeTarget(n.note);
+      if(xe <= xs) return;
+      roundRect(c, xs, Y(m) - rh * 0.4, xe - xs, rh * 0.8, 4);
+      c.fillStyle = n.uncertain ? 'rgba(91,200,245,.15)' : 'rgba(91,200,245,.5)'; c.fill();
+    });
+    c.lineWidth = 3; c.lineCap = 'round';
+    for(let i = 1; i < take.trace.length; i++){
+      const p = take.trace[i - 1], q = take.trace[i];
+      if(q.t < a || p.t > a + STRIP || q.t - p.t > 0.2 || Math.abs(q.midi - p.midi) > 1.5) continue;
+      c.strokeStyle = takeColorFor(q.t, q.midi); c.beginPath();
+      c.moveTo(Math.max(M + LAB, X(p.t)), clamp(Y(p.midi), top + 2, top + SH - 2)); c.lineTo(Math.max(M + LAB, X(q.t)), clamp(Y(q.midi), top + 2, top + SH - 2)); c.stroke();
+    }
+    probs.forEach(p => {
+      if(p.end <= a || p.t >= a + STRIP) return;
+      c.strokeStyle = colOf(p); c.lineWidth = 2;
+      c.strokeRect(X(p.t) - 2, Y(p.target) - rh * 0.4 - 3, X(p.end + 0.05) - X(p.t) + 4, rh * 0.8 + 6);
+    });
+    c.restore();
+    const step = STRIP / 5;
+    for(let j = 0; j < 5; j++) text(fmtTime(a + j * step), X(a + j * step), top + SH + 14, 15, DIM);
+  });
+  text(probs.length ? 'Problems (' + probs.length + ')' : checked ? 'No problems: every note was within 35¢ of the song' : 'Nothing to list', M, listTop + 14, 26, LIGHT, 600);
+  probs.forEach((p, i) => {
+    const cx = M + Math.floor(i / perCol) * ((W - 2 * M) / COLS), y = listTop + 58 + (i % perCol) * RH;
+    text(fmtTime(p.t), cx, y, 20, DIM);
+    text('Song ' + midiLabel(p.target) + ' · you ' + midiLabel(p.sung), cx + 70, y, 20, LIGHT);
+    text(probLabel(p), cx + 310, y, 20, colOf(p), 600);
+  });
+  text('Pitch Coach', W - M, H - 26, 16, DIM, 400, 'right');
+  c.textAlign = 'left';
+  return cv;
+}
+$('downloadResults').addEventListener('click', () => {
+  if(!take) return;
+  const name = 'results - ' + (songName.replace(/\.[^.]+$/, '') || 'my take') + '.png';
+  buildResultsCanvas().toBlob(async blob => {
+    if(!blob){ statusEl.textContent = 'Could not make the results picture on this device'; return; }
+    // iPhone: the share sheet can save it to Photos or send it straight to another app
+    try{
+      const file = new File([blob], name, { type: 'image/png' });
+      if(IS_IOS && navigator.canShare && navigator.canShare({ files: [file] })){ await navigator.share({ files: [file] }); return; }
+    }catch(e){ if(e && e.name === 'AbortError') return; }
+    const a = document.createElement('a'), url = URL.createObjectURL(blob);
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    statusEl.textContent = 'Results saved';
+  }, 'image/png');
+});
 
 $('compareBtn').addEventListener('click', async () => {
   if(!take) return;
