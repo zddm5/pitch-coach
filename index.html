@@ -1231,9 +1231,12 @@ function findFalsetto(held, opts){
   const o = opts || {}, has = v => v !== null && v !== undefined;
   held.forEach(h => { h.reg = null; });
   const N = held.filter(h => has(h.light) && isFinite(h.light));
-  const pivot = has(o.brk) ? o.brk + 1 : has(o.high) ? o.high : o.sex === 'female' ? 74 : o.sex === 'male' ? 66 : null;
+  // A range-test top can itself be falsetto, so it never moves the expected flip
+  // more than 2 semitones above where voices of that kind usually flip.
+  const usual = o.sex === 'female' ? 74 : o.sex === 'male' ? 66 : null;
+  const pivot = has(o.brk) ? o.brk + 1 : has(o.high) ? (usual === null ? o.high : Math.min(o.high, usual + 2)) : usual;
   const slope = has(o.brk) ? 0.5 : has(o.high) ? 0.4 : 0.3;
-  const low = N.filter(h => pivot === null || h.note <= pivot - 3).map(h => h.light).sort((a, b) => a - b);
+  const low = N.filter(h => pivot === null || h.note <= pivot - 5).map(h => h.light).sort((a, b) => a - b);
   const base = ((low.length ? low[low.length >> 1] : 0) * Math.min(low.length, 12) + 36 * 4) / (Math.min(low.length, 12) + 4);
   const own = N.map(h => {
     const tone = Math.max(-3, Math.min(3, (h.light - base - 13) / 7));
@@ -1264,7 +1267,7 @@ function findFalsetto(held, opts){
   const flips = [];
   for(let i = 1; i < N.length; i++) if(N[i].reg === 'fals' && N[i - 1].reg === 'full' && N[i].note > N[i - 1].note && N[i].start - N[i - 1].end < 0.6) flips.push({ from: N[i - 1], to: N[i] });
   const found = sum(F) >= 0.5;
-  return { found, notes: F, maybe: N.filter(h => h.reg === 'maybe'), seconds: sum(F), flips,
+  return { found, lowNotes: low.length, notes: F, maybe: N.filter(h => h.reg === 'maybe'), seconds: sum(F), flips,
            lo: found ? Math.min(...F.map(h => h.note)) : null, hi: found ? Math.max(...F.map(h => h.note)) : null,
            fullHi: U.length ? Math.max(...U.map(h => h.note)) : null };
 }
@@ -3294,7 +3297,7 @@ function renderAnalysis(){
   const worst = usedHeld.filter(h => h.dur >= 0.3).sort((a, b) => Math.abs(b.offset) - Math.abs(a.offset))[0];
   if(worst && Math.abs(worst.offset) > 25){
     const others = usedHeld.filter(h => h !== worst && h.dur >= 0.3 && Math.abs(h.offset) > 25).sort((a, b) => Math.abs(b.offset) - Math.abs(a.offset)).slice(0, 3);
-    say('Most off: ' + midiLabel(worst.note) + ' at ' + fmtTime(worst.start) + ' (' + centsText(worst.offset) + ')' + (others.length ? ', then the ones next to it' : '') + '. Tap to hear them.', 'bad', [worst, ...others]);
+    say('Most off: ' + midiLabel(worst.note) + ' at ' + fmtTime(worst.start) + ' (' + centsText(worst.offset) + ')' + (others.length ? ', then the next most off' : '') + '. Tap to hear them.', 'bad', [worst, ...others]);
   }
   if(S.drift >= 12) say('Some held notes drift while you hold them (about ' + Math.round(S.drift) + '¢). Practise holding one note against a reference tone.', 'warn',
     usedHeld.filter(h => h.drift >= 12).sort((a, b) => b.drift - a.drift).slice(0, 4));
@@ -3356,8 +3359,13 @@ function renderAnaFalsetto(){
         F.flips.slice(0, 3).map(x => midiLabel(x.from.note) + ' → ' + midiLabel(x.to.note) + ' at ' + fmtTime(x.to.start)).join(', ') + '.');
     }
   } else {
-    big.textContent = F.maybe.length ? 'Nothing clear' : 'None heard';
-    p(F.maybe.length ? 'No note is clearly ' + word + '.' : 'This all sounds like full voice.');
+    if(F.lowNotes < 3){                                  // nothing low to compare the high notes with
+      big.textContent = 'Can\u2019t tell';
+      p('There are too few low notes here to compare with, so this could be full voice or ' + word + '. Record again with a few low notes in your normal voice first, then sing the high part.');
+    } else {
+      big.textContent = F.maybe.length ? 'Nothing clear' : 'None heard';
+      p(F.maybe.length ? 'No note is clearly ' + word + '.' : 'This all sounds like full voice.');
+    }
   }
   if(F.maybe.length){
     p((F.maybe.length === 1 ? '1 note' : F.maybe.length + ' notes') + ' could be either, so ' + (F.maybe.length === 1 ? 'it is' : 'they are') + ' not counted:');
