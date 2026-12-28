@@ -54,6 +54,14 @@ Built for phones as well as desktop. On iPhone it plays through the loudspeaker 
 
 Open the [live app](https://zddm5.github.io/pitch-coach/), allow microphone access, and start with **Start range test**. Headphones help when singing over a song.
 
+## Also here: Chord line
+
+**▶ [zddm5.github.io/pitch-coach/chords](https://zddm5.github.io/pitch-coach/chords/)**
+
+Makes guitar and piano backing tracks. Type a line of chords, set the beats, time signature and speed, and play along. Changes key, shows guitar and piano shapes, saves songs in your browser and exports MP3. Code is in [`chords/`](chords/).
+
+---
+
 ## Licence
 
-© 2026 zddm5. All rights reserved. This code is not open source: you may use the hosted app for personal practice, but you may not copy, redistribute, modify or sell it without written permission. See [LICENSE](LICENSE).
+© 2026 zddm5. All rights reserved. This code is not open source: you may use the hosted app for personal practice, but you may not copy, redistribute, modify or sell it without written permission. See [LICENSE](LICENSE). The instrument samples, MP3 encoder and font used by Chord line belong to their authors: see [third-party credits](chords/THIRD-PARTY.md).
