@@ -88,6 +88,7 @@ h1{font-size:32px;line-height:1.05;font-weight:700}
 #sug{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0 14px}
 @media(min-width:760px){#sug{grid-template-columns:repeat(4,minmax(0,1fr))}}
 #sug button{text-align:left;padding:8px 12px;line-height:1.25;font-weight:600}#sug span{display:block;font-size:14px;font-weight:400;opacity:.8}
+#mode{background:var(--soft);border-radius:10px;padding:12px;margin:10px 0}#modeB{font-weight:600}#modeW{margin:8px 0 2px}#mode summary{cursor:pointer;min-height:44px;line-height:44px}#modeL{white-space:pre-line;font-size:16px}
 #neck{overflow-x:auto;margin:12px -16px;padding-inline:16px;-webkit-overflow-scrolling:touch}
 #neck svg{display:block;user-select:none;-webkit-user-select:none}
 #neck g.n{cursor:pointer}#neck g.n text{font-size:13px;font-weight:600;text-anchor:middle;fill:var(--bg);pointer-events:none}#neck g.n .d{fill:var(--ink)}
@@ -99,6 +100,7 @@ h1{font-size:32px;line-height:1.05;font-weight:700}
 <section id="scales"><div class="wrap">
   <h2 style="margin-bottom:2px">Scales to play over it</h2>
   <p class="dim" id="keyIs"></p>
+  <div id="mode"><button id="modeB"></button><p id="modeW"></p><details id="modeC"><summary>Mode for each chord</summary><p class="dim" id="modeL"></p></details></div>
   <div id="sug" role="group" aria-label="Suggested scales"></div>
   <div class="row"><div class="seg" id="view" style="flex:1 1 180px;max-width:280px"></div>
     <select id="box" aria-label="Part of the neck"></select><button id="hearS">Hear it</button></div>
@@ -256,7 +258,7 @@ function findKey(){ // which note feels like home: how well the notes fit, plus 
   for(let r=0;r<12;r++)for(const m of[1,-1]){
     const home=c=>c.r===r&&third(c)*m>=0, fam=m>0?['major','mixo','lydian']:['minor','dorian','harm','phryg'];
     const f=fam.map((k,i)=>[fit(r,k)-(i?.02*i:0),k]).sort((a,b)=>b[0]-a[0])[0];
-    let v=f[0]*3; v+=S.ch.filter(home).reduce((a,c)=>a+c.beats,0)/all; if(home(S.ch[0]))v+=.3; if(home(S.ch[n-1]))v+=.25;
+    let v=f[0]*3; v+=S.ch.filter(home).reduce((a,c)=>a+c.beats,0)/all; if(home(S.ch[0]))v+=.4; if(home(S.ch[n-1]))v+=.25;
     if(S.ch.some((c,i)=>c.r===mod(r+7,12)&&third(c)>0&&home(S.ch[(i+1)%n])))v+=.2;
     if(!best||v>best.v+1e-9)best={v,r,m,mode:f[1]};
   }
@@ -274,6 +276,29 @@ function suggest(){
   }
   return {key:K,list:o.slice(0,4)};
 }
+const MN={major:'major (ionian)',minor:'natural minor (aeolian)'}, mName=(r,k)=>NAMES[r]+' '+(MN[k]||SC[k][0]);
+const CHAR={major:null,minor:null,mixo:[10,6,11],lydian:[6,3,5],dorian:[9,5,8],phryg:[1,1,2],harm:[11,6,10]}; // telltale note, its letter, the note it replaces
+const listOf=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+function whyMode(K){ // say which chord gives the mode away, and which other mode would work as well
+  const r=K.r,k=K.mode,base=K.m>0?'major':'minor',uniq=[...new Map(S.ch.map(c=>[nm(c),c])).values()],has=pc=>uniq.filter(c=>tones(c).includes(mod(r+pc,12))).map(nm);
+  const out=uniq.filter(c=>!tones(c).every(t=>pcs(r,k).includes(t))).map(nm), c=CHAR[k]; let t;
+  if(c){const h=has(c[0]).slice(0,3);t='Because '+(h.length?listOf(h)+(h.length>1?' have ':' has ')+spell(r,c[1],c[0]):'it fits your chords best')+'. Plain '+NAMES[r]+' '+base+' has '+spell(r,c[1],c[2])+' there.'}
+  else t=out.length?'It fits your chords better than any other mode.':'Every chord fits it.';
+  if(out.length)t+=' The exception'+(out.length>1?'s are ':' is ')+listOf(out.slice(0,4))+(out.length>4?' and others':'')+'.';
+  const alt=(K.m>0?['major','mixo','lydian']:['minor','dorian','phryg','harm']).filter(x=>x!==k&&fit(r,x)>=fit(r,k)-1e-9&&(x==='major'||x==='minor'||fit(r,x)>.999));
+  if(alt.length)t+=' '+listOf(alt.map(x=>mName(r,x)))+(alt.length>1?' work':' works')+' just as well, because no chord uses the note that sets them apart.';
+  return t;
+}
+const PARENT={major:0,dorian:2,phryg:4,lydian:5,mixo:7,minor:9}, BYDEG={0:'ionian (major)',2:'dorian',4:'phrygian',5:'lydian',7:'mixolydian',9:'aeolian (natural minor)',11:'locrian'};
+function perChord(K){ // the same notes, named from the root of each chord
+  const harm=K.mode==='harm',home=harm?'minor':K.mode,par=mod(K.r-PARENT[home],12),set=new Set(pcs(par,'major')),hs=new Set(pcs(K.r,'harm')),seen=new Set(),o=[];
+  S.ch.forEach(c=>{const n=nm(c);if(seen.has(n))return;seen.add(n);const T=tones(c),d=mod(c.r-par,12);
+    if(d in BYDEG&&T.every(t=>set.has(t)))o.push(n+':  '+NAMES[c.r]+' '+BYDEG[d]);
+    else if(K.m<0&&T.every(t=>hs.has(t)))o.push(n+':  '+NAMES[K.r]+' harmonic minor');
+    else if(['7','9','7sus4'].includes(c.q))o.push(n+':  '+NAMES[c.r]+' mixolydian');
+    else o.push(n+':  outside the key, so aim for '+[...new Set(T)].map(t=>toneName(c,t)).join(' '))});
+  return o.join('\n');
+}
 const isSame=(a,b)=>a&&b&&a.r===b.r&&a.k===b.k;
 let sug={key:null,list:[]},scl=null;
 function boxes(x){ // neck positions: two notes a string for pentatonics, three for seven-note scales
@@ -287,6 +312,7 @@ function scales(){
   sug=suggest(); $('scales').hidden=!S.ch.length; if(!S.ch.length)return;
   if(S.scale&&!S.own&&!sug.list.some(x=>isSame(x,S.scale)))S.scale=null; scl=S.scale||sug.list[0];
   $('keyIs').textContent='Your chords sound like they are in '+NAMES[sug.key.r]+(sug.key.m>0?' major':' minor')+'.';
+  const K=sug.key,mx={r:K.r,k:K.mode};$('modeB').textContent='Best mode: '+mName(K.r,K.mode);$('modeB').setAttribute('aria-pressed',isSame(mx,scl));$('modeB').onclick=()=>{S.scale=mx;S.own=!sug.list.some(x=>isSame(x,mx));S.box=0;render()};$('modeW').textContent=whyMode(K);$('modeL').textContent=perChord(K);
   const h=$('sug');h.textContent='';sug.list.forEach(x=>{const b=el('button',0,scName(x));b.append(el('span',0,x.why));b.setAttribute('aria-pressed',isSame(x,scl));b.onclick=()=>{S.scale={r:x.r,k:x.k};S.own=false;S.box=0;render()};h.append(b)});
   const v=S.view==='p'?'p':'g';[...$('view').children].forEach((b,i)=>b.setAttribute('aria-pressed','gp'[i]===v)); $('box').hidden=v==='p'; $('sr').value=scl.r;$('sk').value=scl.k;
   const bx=boxes(scl);if(!(S.box>0&&S.box<=bx.length))S.box=0; $('box').textContent='';$('box').append(new Option('Whole neck',0),...bx.map((b,i)=>new Option('Box '+(i+1)+', fret '+b.lo,i+1)));$('box').value=S.box;
@@ -522,7 +548,7 @@ $('mp3').onclick=async()=>{
   b.disabled=false;
 };
 $('mp3row').hidden=false;
-window.__t={suggest,boxes,scNames,pcs,scName,toneName,get scl(){return scl},build,guitar,piano,parseLine,mix,toMp3,nm,get S(){return S},get done(){return done},get live(){return live.size},get hush(){return !!hush&&!hush.paused}};
+window.__t={whyMode,perChord,mName,suggest,boxes,scNames,pcs,scName,toneName,get scl(){return scl},build,guitar,piano,parseLine,mix,toMp3,nm,get S(){return S},get done(){return done},get live(){return live.size},get hush(){return !!hush&&!hush.paused}};
 
 hint([]);render();
 load().then(()=>{ready=true;$('play').textContent='Play';render()}).catch(()=>{$('play').textContent='No sound';say('The instrument sounds did not load. Reload the page to try again.')});
