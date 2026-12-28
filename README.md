@@ -58,7 +58,7 @@ Open the [live app](https://zddm5.github.io/pitch-coach/), allow microphone acce
 
 **▶ [zddm5.github.io/pitch-coach/chords](https://zddm5.github.io/pitch-coach/chords/)**
 
-Makes guitar and piano backing tracks. Type a line of chords, set the beats, time signature and speed, and play along. Changes key, shows guitar and piano shapes, saves songs in your browser and exports MP3. Code is in [`chords/`](chords/).
+Makes guitar and piano backing tracks. Type a line of chords, set the beats, time signature and speed, and play along. Suggests scales to play over your chords, on a guitar neck or piano. Changes key, shows guitar and piano shapes, saves songs in your browser and exports MP3. Code is in [`chords/`](chords/).
 
 ---
 
