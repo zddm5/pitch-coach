@@ -1160,7 +1160,11 @@ function toneTilt(x, sr, f0){
 // [{t, midi, tilt}] (about 40 per second). A flip shows up as a sudden upward
 // jump of 2-9 semitones (the classic crack), as the tone suddenly turning light
 // at the same pitch (a smooth flip), or both. Returns null when neither is heard.
-function findVoiceBreak(trace){
+// Voices do not flip into falsetto below about A3 (male) or D4 (female): a jump
+// down there is a scoop, a restart or a wobble, not the register change.
+const BREAK_FLOOR = { male: 57, female: 62 };
+function findVoiceBreak(trace, sex){
+  const floor = BREAK_FLOOR[sex] || 0;
   const P = trace.filter(p => p && isFinite(p.midi));
   if(P.length < 20) return null;
   const med = a => { const b = a.slice().sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
@@ -1193,15 +1197,23 @@ function findVoiceBreak(trace){
     if(jumpy) continue;
     if(lift >= 6 && keep >= 4 && dm > -1 && dm < 3 && P[P.length - 1].t - P[i].t >= 0.3){
       cands.push({ i, t: P[i].t, note: Math.round(med(midiOf(i - 1, i + 2))), kind: 'tone', size: dm, lift });
-      break;
+      i += 2 * W;
     }
   }
-  if(!cands.length) return null;
-  // the first flip on the way up is the one that matters; a crack with a tone
-  // change beats one without it
-  cands.sort((a, b) => a.t - b.t || (b.kind === 'both') - (a.kind === 'both'));
-  const c = cands[0];
-  return { note: c.note, t: c.t, kind: c.kind, sure: c.kind === 'both' || c.lift >= 9 };
+  const ok = cands.filter(c => c.note >= floor);
+  if(!ok.length) return null;
+  // The real flip divides the slide in two: fuller below it, lighter above it.
+  // People slide more than once and wobble on the way, so every candidate is
+  // scored on that, not just taken in order. Ties go to the earliest.
+  ok.forEach(c => {
+    const lowT = P.filter(p => p.tilt !== null && isFinite(p.tilt) && p.midi < c.note + 0.5 && p.midi > c.note - 9).map(p => p.tilt);
+    const highT = P.filter(p => p.tilt !== null && isFinite(p.tilt) && p.midi > c.note + 0.5 && p.midi < c.note + 9).map(p => p.tilt);
+    c.sep = lowT.length >= 5 && highT.length >= 5 ? med(highT) - med(lowT) : 0;
+    c.score = Math.min(12, c.sep) + 0.5 * Math.max(-6, Math.min(12, c.lift)) + (c.kind === 'both' ? 3 : 0);
+  });
+  ok.sort((a, b) => b.score - a.score || a.t - b.t);
+  const c = ok[0];
+  return { note: c.note, t: c.t, kind: c.kind, sure: c.sep >= 3 && (c.kind === 'both' || c.lift >= 9) };
 }
 // ---- Falsetto in a recording ----
 // Tone of each held note: lightness = how far the fundamental stands above
@@ -2883,7 +2895,7 @@ $('rangeActionBtn').addEventListener('click', async () => {
   } else if(rangeStage === 2){
     finishRangeTest();
   } else if(rangeStage === 11){
-    falsBreak = findVoiceBreak(falsTrace);
+    falsBreak = findVoiceBreak(falsTrace, voiceSex);
     $('capBrk').textContent = falsBreak ? midiLabel(falsBreak.note) : 'smooth';
     rangeStage = 12; holdVals = []; $('holdMeter').style.display = 'block';
     $('rangeStepTitle').textContent = 'Highest falsetto note';
@@ -2991,6 +3003,7 @@ function finishFalsettoTest(){
     return;
   }
   const lo = falsLow !== null ? Math.min(falsLow, falsHigh) : null;
+  if(falsBreak && falsBreak.note >= falsHigh) falsBreak = null;
   const fals = { low: lo, high: falsHigh, brk: falsBreak ? falsBreak.note : null, brkSure: !!(falsBreak && falsBreak.sure), ts: Date.now() };
   rangeStage = 3;
   $('rangeActionBtn').textContent = r ? 'Run test again' : 'Start range test';
@@ -3042,7 +3055,7 @@ function renderFalsetto(low, high, fals){
   if(fals.brk !== null && fals.brk !== undefined)
     t += 'Your voice flips ' + (fals.brkSure ? 'at' : 'around') + ' ' + midiLabel(fals.brk) + ', so that is where you feel the gear change' +
          (fals.brk < high ? '. You can still push full voice a little above it, up to ' + midiLabel(high) + '. ' : '. ');
-  else t += 'No clear flip was heard on the slide, which can mean your voice blends smoothly. ';
+  else t += 'No clear flip note saved. Your voice may blend smoothly, or redo the test with one slow slide. ';
   t += extra > 0 ? 'Falsetto adds ' + extra + ' semitone' + (extra === 1 ? '' : 's') + ' above your full-voice top.' : 'It does not go higher than your full voice yet. Try a lighter, breathier sound.';
   fn.textContent = t; fn.style.display = 'block';
   const songs = extra > 0 ? SONG_DATA.filter(sg => sg.high > high && sg.high <= fals.high && sg.low >= low - 1)
@@ -3988,6 +4001,8 @@ if(IS_IOS) document.documentElement.classList.add('is-ios');
 (function showSavedRange(){
   const r = LS.get(RANGE_KEY, null);
   if(!r) return;
+  // an earlier version could save a flip note far too low to be real: drop it
+  if(r.fals && r.fals.brk !== null && r.fals.brk !== undefined && r.fals.brk < (BREAK_FLOOR[r.sex] || 0)){ r.fals.brk = null; r.fals.brkSure = false; LS.set(RANGE_KEY, r); }
   if(r.sex){
     renderRangeResults(r.low, r.high, r.sex, r.ts);
     $('rangeStepTitle').textContent = 'Your saved range';
